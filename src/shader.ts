@@ -42,6 +42,12 @@ export abstract class Shader {
 	static initialize() {
 		if (initializationPromise) return initializationPromise;
 		initializationPromise = Promise.resolve().then(async () => {
+			if (typeof navigator === "undefined" || !navigator.gpu) {
+				throw new Error(
+					"WebGPU is unavailable in this environment. Use a browser with WebGPU support in a secure context (HTTPS or localhost)."
+				);
+			}
+
 			Shader.presentationFormat = navigator.gpu.getPreferredCanvasFormat();
 			const adapter = await navigator.gpu.requestAdapter();
 
@@ -56,9 +62,12 @@ export abstract class Shader {
 				throw new Error("Failed to acquire a WebGPU device.");
 			}
 
-			// Handle device loss
-			Shader.device.lost.then((info) => {
+			// Handle device loss (optional: partial mocks may omit `lost`)
+			const device = Shader.device;
+			device.lost?.then((info) => {
 				console.error(`WebGPU device was lost: ${info.message}`);
+				// Ignore stale losses after a newer device has been acquired.
+				if (Shader.device !== device) return;
 				shaderInitialized = false; // Allow re-initialization
 				initializationPromise = undefined;
 			});
