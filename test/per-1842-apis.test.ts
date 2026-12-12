@@ -216,6 +216,7 @@ describe("PER-1842 multiple entry points", () => {
 		});
 		const customDesc = device.createRenderPipeline.mock.calls[1][0];
 		expect(customDesc.vertex.entryPoint).toBe("vert_main");
+		expect(device.createShaderModule.mock.calls[2][0].code).toContain("fn vert_main(");
 		expect(customDesc.fragment.entryPoint).toBe("frag_main");
 	});
 });
@@ -411,9 +412,9 @@ describe("PER-1842 defines and pipeline constants", () => {
 		});
 	});
 
-	it("forwards pipeline constants to vertex/fragment.constants", () => {
+	it("forwards render pipeline constants to fragment.constants only", () => {
 		new RenderShader2d({
-			code: "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",
+			code: "override gamma: f32; @fragment fn main() -> @location(0) vec4f { return vec4f(gamma); }",
 			canvas: createMockCanvas(),
 			bindingLayouts: [],
 			constants: { gamma: 2.2 },
@@ -423,7 +424,7 @@ describe("PER-1842 defines and pipeline constants", () => {
 		});
 		const desc = device.createRenderPipeline.mock.calls[0][0];
 		expect(desc.fragment.constants).toEqual({ gamma: 2.2 });
-		expect(desc.vertex.constants).toEqual({ gamma: 2.2 });
+		expect(desc.vertex.constants).toBeUndefined();
 	});
 });
 

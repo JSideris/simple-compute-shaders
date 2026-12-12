@@ -300,7 +300,7 @@ export default class RenderShader2d extends Shader{
 			const vertexLabel = `${label}:vertex`;
 			const fragmentLabel = `${label}:fragment`;
 			let vertexShader = Shader.device.createShaderModule({
-				code: defaultVertexShader,
+				code: defaultVertexShader.replace("fn main(", `fn ${this.props.vertexEntryPoint ?? "main"}(`),
 				label: vertexLabel,
 			});
 			let fragmentShader = Shader.device.createShaderModule({
@@ -343,7 +343,6 @@ export default class RenderShader2d extends Shader{
 				targets: [colorTarget],
 			};
 			if (this.props.constants) {
-				vertexStage.constants = this.props.constants;
 				fragmentStage.constants = this.props.constants;
 			}
 

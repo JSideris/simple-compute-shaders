@@ -76,7 +76,7 @@ export type BaseShaderProps = {
 
 	/**
 	 * WebGPU pipeline-overridable constants forwarded to
-	 * `compute.constants` / `vertex.constants` / `fragment.constants`.
+	 * `compute.constants` / `fragment.constants`.
 	 */
 	constants?: Record<string, number>;
 
