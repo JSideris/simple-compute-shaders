@@ -462,11 +462,6 @@ export abstract class ShaderBuffer {
 		if(!Shader.isInitialized) throw new Error("Call `Shader.initialize()` before creating buffers.");
 
 		this._owningDevice = Shader.device;
-		this._unsubscribeDeviceLost = Shader.onDeviceLost(() => {
-			this._deviceLost = true;
-			this._destroyStagingBuffer();
-		});
-
 		this.props = cloneBufferProps(props);
 
 		let bufferUsage = mainUsage;
@@ -530,11 +525,17 @@ export abstract class ShaderBuffer {
 						new Int32Array(this.buffer.getMappedRange()).set(this.props.initialValue);
 					}
 				}
+				this.buffer.unmap();
 			} catch (error) {
+				this.buffer.destroy();
 				throw new Error(`Failed to initialize buffer with initial value: ${error instanceof Error ? error.message : 'Unknown error'}. Ensure the device is not lost and buffer constraints are met.`);
 			}
-			this.buffer.unmap();
 		}
+
+		this._unsubscribeDeviceLost = Shader.onDeviceLost(() => {
+			this._deviceLost = true;
+			this._destroyStagingBuffer();
+		});
 	}
 
 	private getSerializedElementType(): string {
@@ -892,7 +893,7 @@ export abstract class ShaderBuffer {
 			}
 
 			// Get the mapped range
-			const arrayBuffer = stagingBuffer.getMappedRange();
+			const arrayBuffer = stagingBuffer.getMappedRange(0, byteSize);
 
 			// Create the appropriate typed array based on the buffer type
 			let data: Float32Array | Uint32Array | Int32Array;

@@ -221,6 +221,26 @@ describe("PER-1839: ShaderBuffer staging reuse", () => {
 		expect(staging.destroy).not.toHaveBeenCalled();
 	});
 
+	it("limits a smaller read to the requested range of a reused staging buffer", async () => {
+		const buffer = new StorageBuffer({ dataType: "array<f32>", size: 4, canCopySrc: true });
+		const first = buffer.read();
+		const staging = device._buffers.find(isMapReadStaging)!;
+		new Float32Array(staging._mapped!).set([1, 2, 3, 4]);
+		await expect(first).resolves.toEqual(new Float32Array([1, 2, 3, 4]));
+
+		const second = buffer.read(1, 1);
+		new Float32Array(staging._mapped!).set([20, 2, 3, 4]);
+		await expect(second).resolves.toEqual(new Float32Array([20]));
+		expect(staging.getMappedRange).toHaveBeenLastCalledWith(0, 4);
+	});
+
+	it("destroys a buffer after failed initialization without registering a device-loss listener", () => {
+		const subscribe = vi.spyOn(Shader, "onDeviceLost");
+		expect(() => new UniformBuffer({ dataType: "f32", initialValue: [1, 2] })).toThrow(/Failed to initialize/);
+		expect(device._buffers.at(-1)!.destroy).toHaveBeenCalledOnce();
+		expect(subscribe).not.toHaveBeenCalled();
+	});
+
 	it("grows/replaces the staging buffer when a larger read is requested", async () => {
 		const buffer = new StorageBuffer({ dataType: "array<f32>", size: 4, canCopySrc: true });
 
