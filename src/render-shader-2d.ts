@@ -54,6 +54,9 @@ export type RenderPassOptions = {
 	 *
 	 * Views from {@link ShaderTexture.createRenderView} carry mip metadata so
 	 * size uniforms match the view's mip even when `mipLevel` is omitted.
+	 * A createRenderView view must belong to the selected pass target (the
+	 * per-pass `target`, else the default constructor/`setTarget` target);
+	 * a view from a different `ShaderTexture` throws.
 	 * Raw external `GPUTextureView`s have no metadata — pass `mipLevel` to
 	 * size uniforms for non-base mips (defaults to 0).
 	 */
@@ -374,6 +377,7 @@ export default class RenderShader2d extends Shader{
 		}
 		if (target) {
 			this._assertValidRenderTarget(target);
+			this._assertViewBelongsToTarget(target, props);
 		}
 
 		let width: number;
@@ -505,6 +509,20 @@ export default class RenderShader2d extends Shader{
 			return Number(gpu.sampleCount);
 		}
 		return target.sampleCount;
+	}
+
+	/**
+	 * Ensure a createRenderView `view` belongs to the selected pass target.
+	 * Raw external views (no metadata) are allowed without this check.
+	 */
+	private _assertViewBelongsToTarget(target: ShaderTexture, props?: RenderPassOptions): void {
+		if (!props?.view) return;
+		const tracked = ShaderTexture.getRenderViewMeta(props.view);
+		if (tracked && tracked.texture !== target) {
+			throw new Error(
+				"Render pass view belongs to a different ShaderTexture than the selected target."
+			);
+		}
 	}
 
 	/**

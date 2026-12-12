@@ -426,6 +426,42 @@ describe("RenderShader2d offscreen targets (PER-1847)", () => {
 			const view = target.createRenderView({ mipLevel: 2 });
 			expect(() => shader.pass({ view, mipLevel: 1 })).toThrow(/mipLevel/i);
 		});
+
+		it("rejects a createRenderView from a different texture than the selected target", () => {
+			const targetA = createRenderTarget({ width: 32, height: 32, label: "A" });
+			const targetB = createRenderTarget({
+				width: 64,
+				height: 64,
+				mipLevelCount: 2,
+				label: "B",
+			});
+			const shader = new RenderShader2d({
+				code: FRAGMENT,
+				target: targetA,
+				bindingLayouts: [],
+				useTimeBuffer: false,
+				useExecutionCountBuffer: false,
+			});
+			const widthWrite = vi.spyOn(shader.widthBuffer!, "write");
+			const heightWrite = vi.spyOn(shader.heightBuffer!, "write");
+			const submitCountBefore = device.queue.submit.mock.calls.length;
+
+			expect(() => shader.pass({ view: targetB.createRenderView() })).toThrow(
+				/different|mismatch|belong|target/i
+			);
+			expect(() =>
+				shader.pass({ target: targetA, view: targetB.createRenderView() })
+			).toThrow(/different|mismatch|belong|target/i);
+			expect(device.queue.submit.mock.calls.length).toBe(submitCountBefore);
+			expect(widthWrite).not.toHaveBeenCalled();
+			expect(heightWrite).not.toHaveBeenCalled();
+
+			const matchingView = targetB.createRenderView({ mipLevel: 1 });
+			shader.pass({ target: targetB, view: matchingView });
+			expect(device._lastRenderPassDescriptor?.colorAttachments?.[0]?.view).toBe(matchingView);
+			expect(Array.from(widthWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([32]);
+			expect(Array.from(heightWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([32]);
+		});
 	});
 
 	describe("multi-pass texture workflows", () => {
