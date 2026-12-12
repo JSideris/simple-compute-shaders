@@ -295,9 +295,12 @@ export class ShaderTexture {
 				} else {
 					usage |= GPUTextureUsage.TEXTURE_BINDING;
 				}
+				// WebGPU requires RENDER_ATTACHMENT for multisampled textures.
+				if (this.sampleCount > 1 || this._sampledInfo?.multisampled) {
+					usage |= GPUTextureUsage.RENDER_ATTACHMENT;
+				}
 				if (this.props.canCopySrc) usage |= GPUTextureUsage.COPY_SRC;
 				if (this.props.canCopyDst) usage |= GPUTextureUsage.COPY_DST;
-				if (this.sampleCount > 1) usage |= GPUTextureUsage.RENDER_ATTACHMENT;
 
 				this.texture = Shader.device.createTexture({
 					size: {
@@ -314,11 +317,16 @@ export class ShaderTexture {
 				});
 			}
 
-			this.view = this.texture.createView({
+			const viewDesc: GPUTextureViewDescriptor = {
 				label: this.label,
 				dimension: this.getViewDimension(),
-				...(this._storageInfo ? { mipLevelCount: 1 } : {}),
-			});
+			};
+			// Storage texture bindings must use a view with exactly one mip level.
+			if (this._storageInfo) {
+				viewDesc.baseMipLevel = 0;
+				viewDesc.mipLevelCount = 1;
+			}
+			this.view = this.texture.createView(viewDesc);
 
 			this._unsubscribeDeviceLost = Shader.onDeviceLost(() => {
 				this._deviceLost = true;
@@ -432,17 +440,32 @@ export class ShaderTexture {
 		}
 
 		const mipLevel = options?.mipLevel ?? 0;
-		const width = options?.width ?? Math.max(1, Math.floor(this.width / 2 ** mipLevel));
-		const height = options?.height ?? Math.max(1, Math.floor(this.height / 2 ** mipLevel));
-		const depthOrArrayLayers = options?.depthOrArrayLayers ?? (this.dimension === "3d"
-			? Math.max(1, Math.floor(this.depthOrArrayLayers / 2 ** mipLevel))
-			: this.depthOrArrayLayers);
+		if (!Number.isInteger(mipLevel) || mipLevel < 0 || mipLevel >= this.mipLevelCount) {
+			throw new Error(
+				`Texture write mipLevel must be in [0, ${this.mipLevelCount - 1}], got ${mipLevel}.`
+			);
+		}
+
+		const mipExtent = this.getMipExtent(mipLevel);
+		const width = options?.width ?? mipExtent.width;
+		const height = options?.height ?? mipExtent.height;
+		const depthOrArrayLayers = options?.depthOrArrayLayers ?? mipExtent.depthOrArrayLayers;
 		const x = options?.x ?? 0;
 		const y = options?.y ?? 0;
 		const z = options?.z ?? 0;
 
 		if (width <= 0 || height <= 0 || depthOrArrayLayers <= 0) {
 			throw new Error("Texture write size must be positive.");
+		}
+		if (
+			x < 0 || y < 0 || z < 0
+			|| x + width > mipExtent.width
+			|| y + height > mipExtent.height
+			|| z + depthOrArrayLayers > mipExtent.depthOrArrayLayers
+		) {
+			throw new Error(
+				`Texture write origin/size (${x},${y},${z})+${width}x${height}x${depthOrArrayLayers} exceeds mip ${mipLevel} extent ${mipExtent.width}x${mipExtent.height}x${mipExtent.depthOrArrayLayers}.`
+			);
 		}
 
 		const bpp = bytesPerTexel(this.format);
@@ -467,6 +490,19 @@ export class ShaderTexture {
 				depthOrArrayLayers,
 			}
 		);
+	}
+
+	/**
+	 * Extent of a mip level. Width/height (and depth for `3d`) are halved per
+	 * level; array/cube layer counts stay constant.
+	 */
+	getMipExtent(mipLevel: number): { width: number; height: number; depthOrArrayLayers: number } {
+		const width = Math.max(1, this.width >> mipLevel);
+		const height = Math.max(1, this.height >> mipLevel);
+		const depthOrArrayLayers = this.dimension === "3d"
+			? Math.max(1, this.depthOrArrayLayers >> mipLevel)
+			: this.depthOrArrayLayers;
+		return { width, height, depthOrArrayLayers };
 	}
 
 	/**

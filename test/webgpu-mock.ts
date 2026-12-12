@@ -156,7 +156,7 @@ export function createMockDevice(): MockDevice {
 				sampleCount: desc.sampleCount ?? 1,
 				label: desc.label,
 				_view: view,
-				createView: vi.fn(() => view),
+				createView: vi.fn((_viewDesc?: GPUTextureViewDescriptor) => view),
 				destroy: vi.fn(),
 			};
 			textures.push(texture);

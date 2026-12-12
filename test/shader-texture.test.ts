@@ -385,6 +385,83 @@ describe("PER-1844: ShaderTexture", () => {
 		});
 	});
 
+	describe("view / usage review fixes (PR #12 round 1)", () => {
+		it("creates views with dimension inferred from WGSL (cube / 2d-array / 3d)", () => {
+			const cube = new ShaderTexture({
+				dataType: "texture_cube<f32>",
+				format: "rgba8unorm",
+				width: 8,
+				height: 8,
+				depthOrArrayLayers: 6,
+			});
+			expect((cube.texture as { createView: ReturnType<typeof vi.fn> }).createView).toHaveBeenCalledWith(
+				expect.objectContaining({ dimension: "cube" })
+			);
+			expect(cube.getViewDimension()).toBe("cube");
+
+			const array = new ShaderTexture({
+				dataType: "texture_2d_array<f32>",
+				format: "rgba8unorm",
+				width: 4,
+				height: 4,
+				depthOrArrayLayers: 1,
+			});
+			expect((array.texture as { createView: ReturnType<typeof vi.fn> }).createView).toHaveBeenCalledWith(
+				expect.objectContaining({ dimension: "2d-array" })
+			);
+			expect(array.getViewDimension()).toBe("2d-array");
+
+			const volume = new ShaderTexture({
+				dataType: "texture_3d<f32>",
+				format: "rgba8unorm",
+				width: 4,
+				height: 4,
+				depthOrArrayLayers: 4,
+				dimension: "3d",
+			});
+			expect((volume.texture as { createView: ReturnType<typeof vi.fn> }).createView).toHaveBeenCalledWith(
+				expect.objectContaining({ dimension: "3d" })
+			);
+		});
+
+		it("restricts storage texture views to a single mip level", () => {
+			const tex = new ShaderTexture({
+				dataType: "texture_storage_2d<rgba8unorm, write>",
+				width: 8,
+				height: 8,
+				mipLevelCount: 2,
+			});
+			expect(device.createTexture).toHaveBeenCalledWith(
+				expect.objectContaining({ mipLevelCount: 2 })
+			);
+			expect((tex.texture as { createView: ReturnType<typeof vi.fn> }).createView).toHaveBeenCalledWith(
+				expect.objectContaining({
+					dimension: "2d",
+					baseMipLevel: 0,
+					mipLevelCount: 1,
+				})
+			);
+		});
+
+		it("includes RENDER_ATTACHMENT usage for multisampled textures", () => {
+			const tex = new ShaderTexture({
+				dataType: "texture_multisampled_2d<f32>",
+				format: "rgba8unorm",
+				width: 4,
+				height: 4,
+				sampleCount: 4,
+			});
+			const created = device._textures[0];
+			expect(created.sampleCount).toBe(4);
+			expect(created.usage & GPUTextureUsage.TEXTURE_BINDING).toBeTruthy();
+			expect(created.usage & GPUTextureUsage.RENDER_ATTACHMENT).toBeTruthy();
+			expect(tex.getSampleType()).toBe("float");
+			expect((tex.texture as { createView: ReturnType<typeof vi.fn> }).createView).toHaveBeenCalledWith(
+				expect.objectContaining({ dimension: "2d" })
+			);
+		});
+	});
+
 	describe("write()", () => {
 		it("defaults upload size to the selected mip extent", () => {
 			const tex = new ShaderTexture({ dataType: "texture_storage_3d<rgba8unorm, write>", dimension: "3d", width: 8, height: 8, depthOrArrayLayers: 4, mipLevelCount: 2, canCopyDst: true });
@@ -420,6 +497,76 @@ describe("PER-1844: ShaderTexture", () => {
 			}));
 			expect(size).toEqual({ width: 2, height: 2, depthOrArrayLayers: 1 });
 			expect((written as Uint8Array).byteLength).toBe(256 * 2);
+		});
+
+		it("defaults write size to the selected mip level extent", () => {
+			const tex = new ShaderTexture({
+				dataType: "texture_2d<f32>",
+				format: "rgba8unorm",
+				width: 8,
+				height: 8,
+				mipLevelCount: 2,
+				canCopyDst: true,
+			});
+			// Mip 1 is 4x4 tightly packed = 64 bytes.
+			const data = new Uint8Array(4 * 4 * 4);
+			tex.write(data, { mipLevel: 1 });
+
+			const [, , layout, size] = device.queue.writeTexture.mock.calls[0];
+			expect(size).toEqual({ width: 4, height: 4, depthOrArrayLayers: 1 });
+			expect(layout).toEqual(expect.objectContaining({
+				bytesPerRow: 256,
+				rowsPerImage: 4,
+			}));
+		});
+
+		it("halves depth only for 3d textures and rejects out-of-bounds mip origins", () => {
+			const volume = new ShaderTexture({
+				dataType: "texture_3d<f32>",
+				format: "rgba8unorm",
+				width: 8,
+				height: 8,
+				depthOrArrayLayers: 8,
+				dimension: "3d",
+				mipLevelCount: 2,
+				canCopyDst: true,
+			});
+			volume.write(new Uint8Array(4 * 4 * 4 * 4), { mipLevel: 1 });
+			expect(device.queue.writeTexture.mock.calls[0][3]).toEqual({
+				width: 4,
+				height: 4,
+				depthOrArrayLayers: 4,
+			});
+
+			const array = new ShaderTexture({
+				dataType: "texture_2d_array<f32>",
+				format: "rgba8unorm",
+				width: 8,
+				height: 8,
+				depthOrArrayLayers: 3,
+				mipLevelCount: 2,
+				canCopyDst: true,
+			});
+			array.write(new Uint8Array(4 * 4 * 3 * 4), { mipLevel: 1 });
+			expect(device.queue.writeTexture.mock.calls[1][3]).toEqual({
+				width: 4,
+				height: 4,
+				depthOrArrayLayers: 3,
+			});
+
+			expect(() => texOutOfBoundsWrite()).toThrow(/origin/i);
+
+			function texOutOfBoundsWrite() {
+				const tex = new ShaderTexture({
+					dataType: "texture_2d<f32>",
+					format: "rgba8unorm",
+					width: 8,
+					height: 8,
+					mipLevelCount: 2,
+					canCopyDst: true,
+				});
+				tex.write(new Uint8Array(4), { mipLevel: 1, x: 4, width: 1, height: 1 });
+			}
 		});
 
 		it("rejects writes when canCopyDst is false or texture is disposed", () => {
