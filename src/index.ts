@@ -8,3 +8,11 @@ export type { BaseShaderProps, BindingDef, BindingGroupDef } from './shader-type
 export type { ComputeShaderProps } from './compute-shader';
 export type { RenderShader2dProps } from './render-shader-2d';
 export type { BufferProps } from './shader-buffer';
+export {
+	ShaderCompilationError,
+	ShaderValidationError,
+	countPreludeLines,
+	mapShaderLine,
+	formatCompilationMessage,
+} from './shader-helpers';
+export type { MappedShaderLine, CompilationMessageLike } from './shader-helpers';

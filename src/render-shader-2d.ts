@@ -64,6 +64,7 @@ export default class RenderShader2d extends Shader{
 	constructor(props: RenderShader2dProps){
 		super(props);
 		this.props = props;
+		this._shaderLabel = props.label ?? "RenderShader2d";
 
 		{ // Default prop values.
 			if(!this.props.sizeBufferStyle) this.props.sizeBufferStyle = "floats";
@@ -138,13 +139,26 @@ export default class RenderShader2d extends Shader{
 	}
 
 	_configurePipeline(fragmentCode: string, layouts: GPUBindGroupLayout[]): void {
-		
+		const label = this._shaderLabel;
+
 		{ // Create the pipeline.
-			let vertexShader = Shader.device.createShaderModule({ code: defaultVertexShader });
-			let fragmentShader = Shader.device.createShaderModule({ code: fragmentCode });
+			const vertexLabel = `${label}:vertex`;
+			const fragmentLabel = `${label}:fragment`;
+			let vertexShader = Shader.device.createShaderModule({
+				code: defaultVertexShader,
+				label: vertexLabel,
+			});
+			let fragmentShader = Shader.device.createShaderModule({
+				code: fragmentCode,
+				label: fragmentLabel,
+			});
+			this._registerShaderModule(vertexShader, vertexLabel, 0);
+			this._registerShaderModule(fragmentShader, fragmentLabel);
 
 			this.pipeline = Shader.device.createRenderPipeline({
+				label,
 				layout: Shader.device.createPipelineLayout({
+					label: `${label}:pipeline-layout`,
 					bindGroupLayouts: layouts,
 				}),
 				primitive: {
@@ -219,6 +233,7 @@ export default class RenderShader2d extends Shader{
 	pass(props?:{
 		bindGroups?: Record<number, string>
 	}) {
+		this._throwIfFailed();
 
 		{ // Update built-in buffers
 			if(this.widthBuffer && this.props.canvas.width !== this.lastWidth) {

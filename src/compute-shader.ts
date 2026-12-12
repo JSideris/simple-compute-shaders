@@ -13,6 +13,7 @@ export default class ComputeShader extends Shader{
 	constructor(props: ComputeShaderProps){
 		super(props);
 		this.props = props;
+		this._shaderLabel = props.label ?? "ComputeShader";
 
 		this._appendBuiltinUniformLayout();
 
@@ -26,6 +27,8 @@ export default class ComputeShader extends Shader{
 	dispatch(props?: {
 		bindGroups?: Record<number, string>
 	}) {
+		this._throwIfFailed();
+
 		if (this.props.workgroupCount.some(count => count === 0)) {
 			return;
 		}
@@ -51,10 +54,14 @@ export default class ComputeShader extends Shader{
 	}
 
 	_configurePipeline(code: string, layouts: GPUBindGroupLayout[]): void {
-		let shaderModule = Shader.device.createShaderModule({ code: code });
+		const label = this._shaderLabel;
+		let shaderModule = Shader.device.createShaderModule({ code, label });
+		this._registerShaderModule(shaderModule, label);
 
 		this.pipeline = Shader.device.createComputePipeline({
+			label,
 			layout: Shader.device.createPipelineLayout({
+				label: `${label}:pipeline-layout`,
 				bindGroupLayouts: layouts,
 			}),
 			compute: {

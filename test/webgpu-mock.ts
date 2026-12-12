@@ -21,6 +21,8 @@ export type MockDevice = {
 	createRenderPipeline: ReturnType<typeof vi.fn>;
 	createPipelineLayout: ReturnType<typeof vi.fn>;
 	createCommandEncoder: ReturnType<typeof vi.fn>;
+	pushErrorScope: ReturnType<typeof vi.fn>;
+	popErrorScope: ReturnType<typeof vi.fn>;
 	queue: {
 		submit: ReturnType<typeof vi.fn>;
 		writeBuffer: ReturnType<typeof vi.fn>;
@@ -103,12 +105,19 @@ export function createMockDevice(): MockDevice {
 			buffers.push(buffer);
 			return buffer;
 		}),
-		createBindGroupLayout: vi.fn((desc) => ({ __type: "BindGroupLayout", desc })),
-		createBindGroup: vi.fn((desc) => ({ __type: "BindGroup", desc, label: desc?.entries?.[0]?.resource?.label })),
-		createShaderModule: vi.fn((desc) => ({ __type: "ShaderModule", code: desc.code })),
-		createComputePipeline: vi.fn((desc) => ({ __type: "ComputePipeline", desc })),
-		createRenderPipeline: vi.fn((desc) => ({ __type: "RenderPipeline", desc })),
-		createPipelineLayout: vi.fn((desc) => ({ __type: "PipelineLayout", desc })),
+		createBindGroupLayout: vi.fn((desc) => ({ __type: "BindGroupLayout", desc, label: desc?.label })),
+		createBindGroup: vi.fn((desc) => ({ __type: "BindGroup", desc, label: desc?.label })),
+		createShaderModule: vi.fn((desc: { code: string; label?: string }) => ({
+			__type: "ShaderModule",
+			code: desc.code,
+			label: desc.label,
+			getCompilationInfo: vi.fn(async () => ({ messages: [] as GPUCompilationMessage[] })),
+		})),
+		createComputePipeline: vi.fn((desc) => ({ __type: "ComputePipeline", desc, label: desc?.label })),
+		createRenderPipeline: vi.fn((desc) => ({ __type: "RenderPipeline", desc, label: desc?.label })),
+		createPipelineLayout: vi.fn((desc) => ({ __type: "PipelineLayout", desc, label: desc?.label })),
+		pushErrorScope: vi.fn(),
+		popErrorScope: vi.fn(async () => null),
 		createCommandEncoder: vi.fn(() => {
 			lastComputePass = null;
 			lastRenderPass = null;
