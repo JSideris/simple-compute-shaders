@@ -260,63 +260,67 @@ export abstract class Shader {
 		this._pendingModules = [];
 		Shader.device.pushErrorScope("validation");
 
-		let layouts: GPUBindGroupLayout[] = [];
-		{ // 2. Binding Layouts
-			for(let i = 0; i < this.props.bindingLayouts.length; i++){
-				this._bindGroupsByLayout.push({});
+		let validationError: Promise<GPUError | null>;
+		try {
+			let layouts: GPUBindGroupLayout[] = [];
+			{ // 2. Binding Layouts
+				for(let i = 0; i < this.props.bindingLayouts.length; i++){
+					this._bindGroupsByLayout.push({});
 
-				let bg = this.props.bindingLayouts[i][Object.keys(this.props.bindingLayouts[i])[0]];
-				let layout = Shader.device.createBindGroupLayout({
-					label: `${this._shaderLabel}:bind-group-layout-${i}`,
-					entries: bg.map((b, bi) => {
-						return {
-							binding: bi,
-							visibility: bindingVisibility,
-							buffer: b.type == "write-only-texture" ? undefined : {
-								type: b.type
-							},
-							texture: b.type == "write-only-texture" ? {
-								sampleType: "float",
-								viewDimension: "2d"
-							} : undefined
-						} as GPUBindGroupLayoutEntry;
-					})
-				});
-
-				layouts.push(layout);
-			}
-		}
-
-		{ // 3. Pipeline Configuration
-			this._configurePipeline(code, layouts);
-		}
-
-		{ // 4. Bind groups.
-
-			for(let i = 0; i < this.props.bindingLayouts.length; i++){
-				let bl = this.props.bindingLayouts[i];
-				let groupNames = Object.keys(bl);
-				for(let j = 0; j < groupNames.length; j++){
-					let name = groupNames[j];
-					let spec = bl[name];
-
-					let bindGroup = Shader.device.createBindGroup({
-						label: `${this._shaderLabel}:bind-group-${i}:${name}`,
-						layout: layouts[i],
-						entries: spec.map((s, bi) => {
+					let bg = this.props.bindingLayouts[i][Object.keys(this.props.bindingLayouts[i])[0]];
+					let layout = Shader.device.createBindGroupLayout({
+						label: `${this._shaderLabel}:bind-group-layout-${i}`,
+						entries: bg.map((b, bi) => {
 							return {
 								binding: bi,
-								resource: { buffer: s.binding.buffer, label: name }
-							} as GPUBindGroupEntry;
+								visibility: bindingVisibility,
+								buffer: b.type == "write-only-texture" ? undefined : {
+									type: b.type
+								},
+								texture: b.type == "write-only-texture" ? {
+									sampleType: "float",
+									viewDimension: "2d"
+								} : undefined
+							} as GPUBindGroupLayoutEntry;
 						})
 					});
 
-					this._bindGroupsByLayout[i][name] = bindGroup;
+					layouts.push(layout);
 				}
 			}
-		}
 
-		const validationError = Shader.device.popErrorScope();
+			{ // 3. Pipeline Configuration
+				this._configurePipeline(code, layouts);
+			}
+
+			{ // 4. Bind groups.
+
+				for(let i = 0; i < this.props.bindingLayouts.length; i++){
+					let bl = this.props.bindingLayouts[i];
+					let groupNames = Object.keys(bl);
+					for(let j = 0; j < groupNames.length; j++){
+						let name = groupNames[j];
+						let spec = bl[name];
+
+						let bindGroup = Shader.device.createBindGroup({
+							label: `${this._shaderLabel}:bind-group-${i}:${name}`,
+							layout: layouts[i],
+							entries: spec.map((s, bi) => {
+								return {
+									binding: bi,
+									resource: { buffer: s.binding.buffer, label: name }
+								} as GPUBindGroupEntry;
+							})
+						});
+
+						this._bindGroupsByLayout[i][name] = bindGroup;
+					}
+				}
+			}
+
+		} finally {
+			validationError = Shader.device.popErrorScope();
+		}
 		const modules = [...this._pendingModules];
 		const label = this._shaderLabel;
 		this._beginReady(async () => {

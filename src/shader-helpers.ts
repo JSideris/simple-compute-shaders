@@ -102,7 +102,6 @@ export async function assertShaderModulesCompiled(
 	let label: string | undefined;
 
 	for (const pending of modules) {
-		label = label ?? pending.label;
 		const info = await pending.module.getCompilationInfo();
 		for (const message of info.messages) {
 			const formatted = formatCompilationMessage(message, {
@@ -110,6 +109,7 @@ export async function assertShaderModulesCompiled(
 				preludeLineCount: pending.preludeLineCount,
 			});
 			if (message.type === "error") {
+				label = label ?? pending.label;
 				errorTexts.push(formatted);
 				errorMessages.push(message);
 			} else if (message.type === "warning" || message.type === "info") {

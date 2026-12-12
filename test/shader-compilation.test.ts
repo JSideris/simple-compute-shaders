@@ -168,6 +168,21 @@ describe("shader compilation errors and labels", () => {
 		await expect(shader.ready).rejects.toThrow(/Invalid compute pipeline entry point/);
 	});
 
+	it("pops the validation scope when render setup throws", () => {
+		const canvas = createMockCanvas();
+		vi.mocked(canvas.getContext).mockReturnValue(null);
+
+		expect(() => new RenderShader2d({
+			code: "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",
+			canvas,
+			bindingLayouts: [],
+			useTimeBuffer: false,
+			useExecutionCountBuffer: false,
+		})).toThrow();
+		expect(device.pushErrorScope).toHaveBeenCalledTimes(1);
+		expect(device.popErrorScope).toHaveBeenCalledTimes(1);
+	});
+
 	it("passes labels through to modules, pipelines, layouts, and bind groups", () => {
 		const buffer = new UniformBuffer({ dataType: "f32" });
 		new ComputeShader({
@@ -311,6 +326,7 @@ describe("shader compilation errors and labels", () => {
 		await expect(shader.ready).rejects.toThrow(/line 2/);
 		await expect(shader.ready).rejects.toThrow(/column 3/);
 		await expect(shader.ready).rejects.toThrow(/fragment boom/);
+		await expect(shader.ready).rejects.toMatchObject({ label: "quad-frag:fragment" });
 	});
 
 	it("throws a sync error on dispatch after ready rejected, without unhandled rejection", async () => {
