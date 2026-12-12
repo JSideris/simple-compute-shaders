@@ -268,8 +268,8 @@ describe("RenderShader2d", () => {
 		});
 	});
 
-	describe("lastWidth / lastHeight caching (PER-1836)", () => {
-		it("with time/count enabled, writes size once then skips redundant size writes", () => {
+	describe("size uniform updates", () => {
+		it("with time/count enabled, writes size on every pass", () => {
 			const canvas = createMockCanvas(100, 50);
 			const shader = new RenderShader2d({
 				code: "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",
@@ -287,8 +287,10 @@ describe("RenderShader2d", () => {
 			widthWrite.mockClear();
 			heightWrite.mockClear();
 			shader.pass();
-			expect(widthWrite).not.toHaveBeenCalled();
-			expect(heightWrite).not.toHaveBeenCalled();
+			expect(widthWrite).toHaveBeenCalledTimes(1);
+			expect(heightWrite).toHaveBeenCalledTimes(1);
+			widthWrite.mockClear();
+			heightWrite.mockClear();
 
 			canvas.width = 101;
 			canvas.height = 51;
@@ -299,7 +301,7 @@ describe("RenderShader2d", () => {
 			expect(Array.from(heightWrite.mock.calls[0][0] as Float32Array)).toEqual([51]);
 		});
 
-		it("writes float size uniforms on the first pass and skips redundant writes", () => {
+		it("writes float size uniforms on every pass", () => {
 			const canvas = createMockCanvas(100, 50);
 			const shader = new RenderShader2d({
 				code: "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",
@@ -321,11 +323,11 @@ describe("RenderShader2d", () => {
 			widthWrite.mockClear();
 			heightWrite.mockClear();
 			shader.pass();
-			expect(widthWrite).not.toHaveBeenCalled();
-			expect(heightWrite).not.toHaveBeenCalled();
+			expect(widthWrite).toHaveBeenCalledTimes(1);
+			expect(heightWrite).toHaveBeenCalledTimes(1);
 		});
 
-		it("rewrites only the changed float size uniform on non-square resize", () => {
+		it("writes both float size uniforms on non-square resize", () => {
 			const canvas = createMockCanvas(100, 50);
 			const shader = new RenderShader2d({
 				code: "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",
@@ -345,17 +347,18 @@ describe("RenderShader2d", () => {
 			shader.pass();
 			expect(widthWrite).toHaveBeenCalledTimes(1);
 			expect(Array.from(widthWrite.mock.calls[0][0] as Float32Array)).toEqual([180]);
-			expect(heightWrite).not.toHaveBeenCalled();
+			expect(heightWrite).toHaveBeenCalledTimes(1);
 
 			widthWrite.mockClear();
+			heightWrite.mockClear();
 			canvas.height = 90;
 			shader.pass();
 			expect(heightWrite).toHaveBeenCalledTimes(1);
 			expect(Array.from(heightWrite.mock.calls[0][0] as Float32Array)).toEqual([90]);
-			expect(widthWrite).not.toHaveBeenCalled();
+			expect(widthWrite).toHaveBeenCalledTimes(1);
 		});
 
-		it("caches vector canvas size across unchanged passes and updates on resize", () => {
+		it("writes vector canvas size on every pass and updates on resize", () => {
 			const canvas = createMockCanvas(64, 32);
 			const shader = new RenderShader2d({
 				code: "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",
@@ -373,7 +376,8 @@ describe("RenderShader2d", () => {
 
 			sizeWrite.mockClear();
 			shader.pass();
-			expect(sizeWrite).not.toHaveBeenCalled();
+			expect(sizeWrite).toHaveBeenCalledTimes(1);
+			sizeWrite.mockClear();
 
 			canvas.width = 0;
 			canvas.height = 0;
@@ -389,7 +393,7 @@ describe("RenderShader2d", () => {
 			expect(Array.from(sizeWrite.mock.calls[0][0] as Float32Array)).toEqual([128, 72]);
 		});
 
-		it("does not update size cache when pass fails before ready succeeds", async () => {
+		it("does not write size when pass fails before ready succeeds", async () => {
 			device.popErrorScope = vi.fn(async () => ({
 				message: "pipeline validation failed",
 			}));
@@ -433,8 +437,8 @@ describe("RenderShader2d", () => {
 			widthWrite.mockClear();
 			heightWrite.mockClear();
 			shader.pass();
-			expect(widthWrite).not.toHaveBeenCalled();
-			expect(heightWrite).not.toHaveBeenCalled();
+			expect(widthWrite).toHaveBeenCalledTimes(1);
+			expect(heightWrite).toHaveBeenCalledTimes(1);
 		});
 	});
 });

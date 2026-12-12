@@ -135,8 +135,6 @@ export default class RenderShader2d extends Shader{
 	/** Current default offscreen target from props / {@link setTarget}. */
 	defaultTarget?: ShaderTexture;
 
-	private lastHeight: number = -1;
-	private lastWidth: number = -1;
 	private canvasContext?: GPUCanvasContext;
 	private _colorTargetFormat!: GPUTextureFormat;
 
@@ -430,21 +428,14 @@ export default class RenderShader2d extends Shader{
 				}
 			};
 
-			if (this.widthBuffer && width !== this.lastWidth) {
+			if (this.widthBuffer) {
 				writeSize(this.widthBuffer, new Float32Array([width]));
-				this.lastWidth = width;
 			}
-			if (this.heightBuffer && height !== this.lastHeight) {
+			if (this.heightBuffer) {
 				writeSize(this.heightBuffer, new Float32Array([height]));
-				this.lastHeight = height;
 			}
-			if (this.sizeVectorBuffer && (
-				width !== this.lastWidth
-				|| height !== this.lastHeight
-			)) {
+			if (this.sizeVectorBuffer) {
 				writeSize(this.sizeVectorBuffer, new Float32Array([width, height]));
-				this.lastWidth = width;
-				this.lastHeight = height;
 			}
 
 			if (uniformMode === "encoded") {

@@ -53,11 +53,13 @@ export function submitPasses(
 export class ShaderCommandBatch {
 	readonly encoder: GPUCommandEncoder;
 	private readonly _ownsEncoder: boolean;
+	private readonly _device: GPUDevice;
 	private _submitted = false;
 	private _released = false;
 
 	constructor(encoder?: GPUCommandEncoder) {
 		const device = assertDeviceReady();
+		this._device = device;
 		if (encoder) {
 			this.encoder = encoder;
 			this._ownsEncoder = false;
@@ -86,6 +88,9 @@ export class ShaderCommandBatch {
 			throw new Error("ShaderCommandBatch has already been submitted.");
 		}
 		const device = assertDeviceReady();
+		if (device !== this._device) {
+			throw new Error("Cannot submit a ShaderCommandBatch created on a previous device.");
+		}
 		device.queue.submit([this.encoder.finish()]);
 		this._submitted = true;
 		this.release();

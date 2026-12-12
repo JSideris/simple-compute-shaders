@@ -13,6 +13,7 @@ import {
 } from "../src/shader-command-batch";
 import {
 	createMockCanvas,
+	createMockDevice,
 	setupShaderWithMockDevice,
 	type MockDevice,
 } from "./webgpu-mock";
@@ -280,6 +281,33 @@ describe("PER-1848: compute-to-render chaining", () => {
 			expect(shader.executionCount).toBe(3);
 		});
 
+		it("writes size for abandoned recordings and encoders submitted in reverse order", async () => {
+			const target = createRenderTarget();
+			const shader = new RenderShader2d({ code: FRAGMENT, target, bindingLayouts: [],
+				useTimeBuffer: false, useExecutionCountBuffer: false });
+			await shader.ready;
+			const widthWrite = vi.spyOn(shader.widthBuffer!, "write");
+			const heightWrite = vi.spyOn(shader.heightBuffer!, "write");
+			const abandoned = recordPasses((encoder) => shader.encodePass(encoder));
+			shader.pass();
+			expect(Array.from(widthWrite.mock.calls[0][0] as Float32Array)).toEqual([64]);
+			expect(Array.from(heightWrite.mock.calls[0][0] as Float32Array)).toEqual([32]);
+			releasePassRecording(abandoned);
+
+			const first = recordPasses((encoder) => shader.encodePass(encoder));
+			const firstMock = device._lastEncoder!;
+			const second = recordPasses((encoder) => shader.encodePass(encoder));
+			const secondMock = device._lastEncoder!;
+			for (const encoder of [firstMock, secondMock]) {
+				expect(encoder._copyBufferToBufferCalls.map((args) => args[2])).toEqual(
+					expect.arrayContaining([shader.widthBuffer!.buffer, shader.heightBuffer!.buffer])
+				);
+			}
+			device.queue.submit([second.finish(), first.finish()]);
+			releasePassRecording(first);
+			releasePassRecording(second);
+		});
+
 		it("advances execution_count once per encodePass inside a batch", async () => {
 			const compute = new ComputeShader({
 				code: COMPUTE,
@@ -367,6 +395,28 @@ describe("PER-1848: compute-to-render chaining", () => {
 			expect(() => wrapped.submit()).toThrow(/caller-supplied|owned|finish/i);
 			expect(device.queue.submit.mock.calls.length).toBe(1);
 			releasePassRecording(external);
+		});
+
+		it("rejects a batch after its device is lost and replaced", async () => {
+			let loseDevice!: (info: GPUDeviceLostInfo) => void;
+			device.lost = new Promise((resolve) => { loseDevice = resolve; });
+			const replacement = createMockDevice();
+			Shader.resetForTests();
+			const requestDevice = vi.fn().mockResolvedValueOnce(device).mockResolvedValueOnce(replacement);
+			Object.defineProperty(globalThis, "navigator", {
+				value: { gpu: { getPreferredCanvasFormat: () => "bgra8unorm",
+					requestAdapter: async () => ({ requestDevice }) } }, configurable: true,
+			});
+			await Shader.initialize();
+			const batch = new ShaderCommandBatch();
+			const encoder = device._lastEncoder!;
+			loseDevice({ reason: "unknown", message: "lost" } as GPUDeviceLostInfo);
+			await vi.waitFor(() => expect(Shader.isInitialized).toBe(false));
+			await Shader.initialize();
+			expect(() => batch.submit()).toThrow(/previous device/i);
+			expect(encoder.finish).not.toHaveBeenCalled();
+			expect(replacement.queue.submit).not.toHaveBeenCalled();
+			batch.release();
 		});
 
 		it("ShaderCommandBatch.run records and submits once", async () => {
