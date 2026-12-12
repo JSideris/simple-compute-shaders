@@ -1,3 +1,5 @@
+import type { ShaderBuffer } from "./shader-buffer";
+
 export type BindingDef = {
 	type: "storage" | "read-only-storage" | "uniform" | "write-only-texture" | "var";
 	name: string;

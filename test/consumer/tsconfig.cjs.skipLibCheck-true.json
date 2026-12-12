@@ -1,0 +1,6 @@
+{
+	"extends": "./tsconfig.cjs.skipLibCheck-false.json",
+	"compilerOptions": {
+		"skipLibCheck": true
+	}
+}
