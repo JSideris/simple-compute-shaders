@@ -325,6 +325,9 @@ describe("shader compilation errors and labels", () => {
 					default: [{ type: "uniform", name: "color", binding: buffer }],
 				},
 			],
+			// Keep size built-ins off so prelude offset is driven only by the
+			// explicit user binding under test.
+			sizeBufferStyle: "none",
 			useTimeBuffer: false,
 			useExecutionCountBuffer: false,
 		});

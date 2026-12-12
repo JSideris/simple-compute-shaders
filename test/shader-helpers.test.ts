@@ -105,4 +105,23 @@ describe("buildBuiltinUniformBindings", () => {
 			{ type: "uniform", name: "t", binding: timeBuffer },
 		]);
 	});
+
+	it("keeps canvas-size extras when time and execution-count buffers are absent (PER-1836)", () => {
+		const width: BindingDef = {
+			type: "uniform",
+			name: "canvas_width",
+			binding: { kind: "width" } as unknown as BindingDef["binding"],
+		};
+		const height: BindingDef = {
+			type: "uniform",
+			name: "canvas_height",
+			binding: { kind: "height" } as unknown as BindingDef["binding"],
+		};
+
+		expect(
+			buildBuiltinUniformBindings({
+				extraBindings: [width, height],
+			})
+		).toEqual([width, height]);
+	});
 });
