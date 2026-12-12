@@ -32,7 +32,7 @@ export default class ComputeShader extends Shader{
 	dispatch(props?: {
 		bindGroups?: Record<number, string>
 	}) {
-		this._throwIfFailed();
+		this._throwIfUnusable();
 
 		if (this.props.workgroupCount.some(count => count === 0)) {
 			return;

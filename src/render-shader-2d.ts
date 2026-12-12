@@ -232,7 +232,7 @@ export default class RenderShader2d extends Shader{
 	pass(props?:{
 		bindGroups?: Record<number, string>
 	}) {
-		this._throwIfFailed();
+		this._throwIfUnusable();
 
 		{ // Update built-in buffers
 			const width = this.props.canvas.width;
@@ -291,6 +291,8 @@ export default class RenderShader2d extends Shader{
 	}
 
 	dispose(): void {
+		if (this._disposed) return;
+
 		if(this.widthBuffer){
 			this.widthBuffer.dispose();
 			this.widthBuffer = undefined;
@@ -307,6 +309,7 @@ export default class RenderShader2d extends Shader{
 			this.vertexBuffer.destroy();
 		}
 		this.vertexBuffer = undefined;
+		this.canvasContext = undefined as unknown as GPUCanvasContext;
 
 		super.dispose();
 	}

@@ -26,6 +26,27 @@ function cloneBaseShaderProps<T extends BaseShaderProps>(props: T): T {
 var shaderInitialized = false;
 var initializationPromise: Promise<GPUDevice> | undefined;
 
+export type DeviceLostListener = (info: GPUDeviceLostInfo) => void;
+const deviceLostListeners = new Set<DeviceLostListener>();
+
+function clearCachedGpuState(): void {
+	shaderInitialized = false;
+	initializationPromise = undefined;
+	Shader.device = undefined as unknown as GPUDevice;
+	Shader.adapter = undefined as unknown as GPUAdapter;
+	Shader.presentationFormat = undefined as unknown as GPUTextureFormat;
+}
+
+function notifyDeviceLost(info: GPUDeviceLostInfo): void {
+	for (const listener of [...deviceLostListeners]) {
+		try {
+			listener(info);
+		} catch (error) {
+			console.error("Shader.onDeviceLost listener failed:", error);
+		}
+	}
+}
+
 export abstract class Shader {
 	static device: GPUDevice;
 	static presentationFormat: GPUTextureFormat;
@@ -43,11 +64,25 @@ export abstract class Shader {
 
 	/** @internal Resets static WebGPU state between unit tests. */
 	static resetForTests() {
-		shaderInitialized = false;
-		initializationPromise = undefined;
-		Shader.device = undefined as unknown as GPUDevice;
-		Shader.adapter = undefined as unknown as GPUAdapter;
-		Shader.presentationFormat = undefined as unknown as GPUTextureFormat;
+		clearCachedGpuState();
+		deviceLostListeners.clear();
+	}
+
+	/**
+	 * Subscribe to WebGPU device-loss notifications. Returns an unsubscribe function.
+	 * Listeners are invoked only for the device that was current when it was lost
+	 * (stale losses from replaced devices are ignored).
+	 */
+	static onDeviceLost(listener: DeviceLostListener): () => void {
+		deviceLostListeners.add(listener);
+		return () => {
+			deviceLostListeners.delete(listener);
+		};
+	}
+
+	/** Alias for {@link Shader.initialize}. */
+	static getDevice(): Promise<GPUDevice> {
+		return Shader.initialize();
 	}
 
 	static initialize() {
@@ -79,8 +114,8 @@ export abstract class Shader {
 				console.error(`WebGPU device was lost: ${info.message}`);
 				// Ignore stale losses after a newer device has been acquired.
 				if (Shader.device !== device) return;
-				shaderInitialized = false; // Allow re-initialization
-				initializationPromise = undefined;
+				clearCachedGpuState();
+				notifyDeviceLost(info);
 			});
 
 			shaderInitialized = true;
@@ -95,8 +130,10 @@ export abstract class Shader {
 
 	_bindGroupsByLayout: Record<string, GPUBindGroup>[] = [];
 	_lastBindGroup: string = "";
-	pipeline!: GPUComputePipeline | GPURenderPipeline;
+	pipeline!: GPUComputePipeline | GPURenderPipeline | undefined;
 	props: BaseShaderProps;
+	protected _disposed = false;
+	protected _owningDevice!: GPUDevice;
 
 	/**
 	 * Resolves when shader module compilation and pipeline validation succeed.
@@ -127,6 +164,7 @@ export abstract class Shader {
 		{ // Validation
 			// Ensure the shader class has been initialized.
 			if (!Shader.isInitialized) throw new Error("Call Shader.initialize() before instantiating a shader pipeline.");
+			this._owningDevice = Shader.device;
 		
 			// let isMultiMode = false;
 			let groupNamesSet = new Set<string>();
@@ -251,6 +289,19 @@ export abstract class Shader {
 	protected _throwIfFailed(): void {
 		if (this._compilationError) {
 			throw this._compilationError;
+		}
+	}
+
+	/** Throws when the shader was disposed or its WebGPU device was lost. */
+	protected _throwIfUnusable(): void {
+		this._throwIfFailed();
+		if (this._disposed) {
+			throw new Error("Shader has been disposed.");
+		}
+		if (!Shader.isInitialized || Shader.device !== this._owningDevice) {
+			throw new Error(
+				"WebGPU device was lost. Recreate this shader after calling Shader.initialize()."
+			);
 		}
 	}
 
@@ -428,10 +479,28 @@ export abstract class Shader {
 
 	abstract _configurePipeline(extraCode: string, layouts: GPUBindGroupLayout[]): void;
 
-	dispose(){
+	/**
+	 * Releases shader-owned GPU resources (built-in buffers, bind-group/pipeline
+	 * references). Does not dispose caller-owned `ShaderBuffer`s passed in via
+	 * binding layouts. Idempotent.
+	 */
+	dispose(): void {
+		if (this._disposed) return;
+		this._disposed = true;
+
 		this.timeBuffer?.dispose();
 		this.timeBuffer = undefined;
 		this.executionCountBuffer?.dispose();
 		this.executionCountBuffer = undefined;
+
+		this._bindGroupsByLayout = [];
+		this._lastBindGroup = "";
+		this.pipeline = undefined;
+		this._pendingModules = [];
+	}
+
+	/** Alias for {@link Shader.dispose}. */
+	destroy(): void {
+		this.dispose();
 	}
 }
