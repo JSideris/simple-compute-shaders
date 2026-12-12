@@ -235,6 +235,38 @@ describe("PER-1842 multiple entry points", () => {
 		).toThrow(/vertexEntryPoint|identifier|WGSL/i);
 	});
 
+	it("rejects underscore-forbidden vertexEntryPoint names", () => {
+		for (const name of ["_", "__", "__foo", "___bar"] as const) {
+			expect(
+				() =>
+					new RenderShader2d({
+						code: "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",
+						canvas: createMockCanvas(),
+						bindingLayouts: [],
+						vertexEntryPoint: name,
+						useTimeBuffer: false,
+						useExecutionCountBuffer: false,
+						sizeBufferStyle: "none",
+					}),
+				`expected rejection for vertexEntryPoint "${name}"`
+			).toThrow(/vertexEntryPoint|identifier|WGSL/i);
+		}
+
+		// Single leading underscore remains valid WGSL.
+		expect(
+			() =>
+				new RenderShader2d({
+					code: "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",
+					canvas: createMockCanvas(),
+					bindingLayouts: [],
+					vertexEntryPoint: "_foo",
+					useTimeBuffer: false,
+					useExecutionCountBuffer: false,
+					sizeBufferStyle: "none",
+				})
+		).not.toThrow();
+	});
+
 	it("rejects WGSL reserved keywords as vertexEntryPoint", () => {
 		for (const name of ["override", "diagnostic", "requires", "alias", "const", "fn", "struct"] as const) {
 			expect(

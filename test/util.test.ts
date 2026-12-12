@@ -11,6 +11,7 @@ describe("isValidWebGpuVarName", () => {
 		expect(isValidWebGpuVarName("time")).toBe(true);
 		expect(isValidWebGpuVarName("execution_count")).toBe(true);
 		expect(isValidWebGpuVarName("_private")).toBe(true);
+		expect(isValidWebGpuVarName("_foo")).toBe(true);
 		expect(isValidWebGpuVarName("canvasWidth2")).toBe(true);
 	});
 
@@ -20,6 +21,13 @@ describe("isValidWebGpuVarName", () => {
 		expect(isValidWebGpuVarName("has-dash")).toBe(false);
 		expect(isValidWebGpuVarName("has space")).toBe(false);
 		expect(isValidWebGpuVarName("dot.name")).toBe(false);
+	});
+
+	it("rejects lone underscore and double-underscore prefixes per WGSL", () => {
+		expect(isValidWebGpuVarName("_")).toBe(false);
+		expect(isValidWebGpuVarName("__")).toBe(false);
+		expect(isValidWebGpuVarName("__foo")).toBe(false);
+		expect(isValidWebGpuVarName("___bar")).toBe(false);
 	});
 
 	it("rejects WGSL reserved keywords", () => {

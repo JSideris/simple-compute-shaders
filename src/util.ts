@@ -211,7 +211,12 @@ const wgslReservedKeywords = new Set<string>([
 ]);
 
 export function isValidWebGpuVarName(name: string): boolean {
+	// WGSL: ident must match [_a-zA-Z][_0-9a-zA-Z]*, must not be `_`,
+	// and must not start with `__` (https://www.w3.org/TR/WGSL/#identifiers).
 	if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name)) {
+		return false;
+	}
+	if (name === "_" || name.startsWith("__")) {
 		return false;
 	}
 	return !wgslReservedKeywords.has(name);
