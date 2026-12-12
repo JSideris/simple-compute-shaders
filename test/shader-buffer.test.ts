@@ -579,6 +579,44 @@ describe("ShaderBuffer", () => {
 			await expect(pending).resolves.toEqual(new Float32Array([1, 2, 3, 4, 9]));
 		});
 
+		it("serializes nested uniform structs and explicit offsets at host byte offsets", () => {
+			const nestedBytes = captureMappedBytes(() => {
+				new UniformBuffer({
+					dataType: "struct",
+					structName: "Outer",
+					fields: [
+						{ name: "a", dataType: "f32" },
+						{
+							name: "inner",
+							dataType: "struct",
+							fields: [{ name: "x", dataType: "f32" }],
+						},
+					],
+					initialValue: [1, 2],
+				});
+			});
+			expect(nestedBytes.byteLength).toBe(32);
+			const nestedView = new DataView(nestedBytes.buffer, nestedBytes.byteOffset, nestedBytes.byteLength);
+			expect(nestedView.getFloat32(0, true)).toBe(1);
+			expect(nestedView.getFloat32(16, true)).toBe(2);
+
+			const spacedBytes = captureMappedBytes(() => {
+				new UniformBuffer({
+					dataType: "struct",
+					structName: "Spaced",
+					fields: [
+						{ name: "x", dataType: "f32", offset: 16 },
+						{ name: "y", dataType: "f32", offset: 32 },
+					],
+					initialValue: [3, 4],
+				});
+			});
+			expect(spacedBytes.byteLength).toBe(48);
+			const spacedView = new DataView(spacedBytes.buffer, spacedBytes.byteOffset, spacedBytes.byteLength);
+			expect(spacedView.getFloat32(16, true)).toBe(3);
+			expect(spacedView.getFloat32(32, true)).toBe(4);
+		});
+
 		it("serializes and deserializes bool fields as u32 0/1", async () => {
 			const fields = [
 				{ name: "a", dataType: "bool" as const },

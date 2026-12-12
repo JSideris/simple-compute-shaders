@@ -140,7 +140,7 @@ describe("Shader", () => {
 		expect(code).toContain("values: array<Item, 2>;");
 		// Uniform arrays need an explicit 16-byte element stride via @size padding.
 		expect(code).toContain("struct Item_scs_uniform");
-		expect(code).toMatch(/@size\(12\)\s+_scs_pad:\s*u32/);
+		expect(code).toMatch(/@size\(12\)\s+_scs_pad\d*:\s*u32/);
 		expect(code).toContain("var<uniform> items: array<Item_scs_uniform, 3>;");
 		expect(code).toContain("flag: u32;");
 		expect(code).toContain("flags: array<u32>;");
@@ -170,5 +170,55 @@ describe("Shader", () => {
 		expect(moduleCall.code).toContain("@group(0) @binding(0)");
 		expect(moduleCall.code).toContain("p_obf");
 		expect(moduleCall.code).not.toContain(" var<uniform> particles:");
+	});
+
+	it("aligns nested uniform companion structs and keeps declaration names consistent", () => {
+		const buffer = new UniformBuffer({
+			dataType: "struct",
+			structName: "Outer",
+			size: 2,
+			fields: [
+				{ name: "a", dataType: "f32" },
+				{
+					name: "inner",
+					dataType: "struct",
+					// unnamed nested struct — fallback name must match declaration and reference
+					fields: [{ name: "x", dataType: "f32" }],
+				},
+			],
+		});
+		expect(buffer.sizeBytes).toBe(64); // two elements × 32-byte uniform stride
+
+		const prelude = buffer.getWgslPrelude();
+		expect(prelude).toContain("struct Outer_inner_scs_uniform");
+		expect(prelude).toContain("struct Outer_scs_uniform");
+		expect(prelude).toMatch(/@align\(16\)\s+inner:\s*Outer_inner_scs_uniform/);
+		// Must not reference the short fallback name without the Outer_ prefix.
+		expect(prelude).not.toMatch(/(?<!Outer_)inner_scs_uniform/);
+
+		expect(buffer.getWgslBindingType()).toBe("array<Outer_scs_uniform, 2>");
+	});
+
+	it("honors explicit field offsets in uniform companion structs", () => {
+		const buffer = new UniformBuffer({
+			dataType: "struct",
+			structName: "Spaced",
+			size: 2,
+			fields: [
+				{ name: "x", dataType: "f32", offset: 16 },
+				{ name: "y", dataType: "f32", offset: 32 },
+			],
+		});
+		// Host: x@16 (size 4), y@32 (size 4), struct align 16 → size 48; ×2 = 96
+		expect(buffer.sizeBytes).toBe(96);
+
+		const prelude = buffer.getWgslPrelude();
+		expect(prelude).toContain("struct Spaced_scs_uniform");
+		// Leading pad so x starts at 16; gap pad so y starts at 32.
+		expect(prelude).toMatch(/@size\(16\)\s+_scs_pad\d*:\s*u32/);
+		expect(prelude).toMatch(/x:\s*f32/);
+		expect(prelude).toMatch(/@size\(12\)\s+_scs_pad\d*:\s*u32/);
+		expect(prelude).toMatch(/y:\s*f32/);
+		expect(buffer.getWgslBindingType()).toBe("array<Spaced_scs_uniform, 2>");
 	});
 });

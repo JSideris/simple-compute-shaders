@@ -222,11 +222,34 @@ function getTypeStride(type: string, fields?: StructField[], uniform: boolean = 
 	return roundUp(getTypeAlignment(type, fields, uniform), getTypeSize(type, fields, uniform));
 }
 
+/** Stable base name for nested structs (named or parent_field fallback). */
+function getNestedStructBaseName(parentStructName: string, field: StructField): string {
+	return field.structName ?? `${parentStructName}_${field.name}`;
+}
+
+/** Natural WGSL alignment of a field's store type (before uniform RequiredAlignOf). */
+function getNaturalWgslAlignment(field: StructField): number {
+	if (field.dataType === "struct") {
+		if (!field.fields || field.fields.length === 0) return 1;
+		return Math.max(...field.fields.map((nested) => getNaturalWgslAlignment(nested)));
+	}
+	if (field.dataType === "bool" || field.dataType === "f32" || field.dataType === "u32" || field.dataType === "i32") {
+		return 4;
+	}
+	if (field.dataType.startsWith("atomic<")) return 4;
+	if (field.dataType.startsWith("vec2")) return 8;
+	if (field.dataType.startsWith("vec3") || field.dataType.startsWith("vec4")) return 16;
+	const matrix = parseMatrixType(field.dataType);
+	if (matrix) return getMatrixColumnStride(matrix.rows);
+	return 4;
+}
+
 /** Host-shareable WGSL type for a struct field (`bool` maps to `u32`). */
-function fieldToWgslType(field: StructField, uniform: boolean): string {
+function fieldToWgslType(field: StructField, parentStructName: string, uniform: boolean): string {
 	if (field.dataType === "struct") {
 		if (!field.fields) throw new Error(`Nested struct field "${field.name}" is missing fields`);
-		return getPaddedUniformStructName(field.structName ?? field.name, field.fields, uniform);
+		const baseName = getNestedStructBaseName(parentStructName, field);
+		return getPaddedUniformStructName(baseName, field.fields, uniform);
 	}
 	if (field.dataType === "bool") return "u32";
 	return field.dataType;
@@ -248,6 +271,15 @@ function getPaddedUniformStructName(structName: string, fields: StructField[], u
 	return structName;
 }
 
+function isPowerOfTwo(value: number): boolean {
+	return value > 0 && (value & (value - 1)) === 0;
+}
+
+/**
+ * Build a companion uniform struct whose member offsets match the host serializer:
+ * insert `@size` gap pads, apply `@align` when RequiredAlignOf exceeds natural align,
+ * and honor explicit `field.offset` values.
+ */
 function buildUniformStructPrelude(
 	structName: string,
 	fields: StructField[],
@@ -257,7 +289,7 @@ function buildUniformStructPrelude(
 
 	for (const field of fields) {
 		if (field.dataType === "struct" && field.fields) {
-			const nestedName = field.structName ?? `${structName}_${field.name}`;
+			const nestedName = getNestedStructBaseName(structName, field);
 			prelude += buildUniformStructPrelude(nestedName, field.fields, emitted);
 		}
 	}
@@ -270,21 +302,45 @@ function buildUniformStructPrelude(
 		return prelude;
 	}
 
-	let offset = 0;
+	let cursor = 0;
+	let padIndex = 0;
 	const lines: string[] = [`struct ${typeName} {`];
 
 	for (const field of fields) {
 		const fieldAlign = getTypeAlignment(field.dataType, field.fields, true);
 		const fieldSize = getTypeSize(field.dataType, field.fields, true);
-		offset = roundUp(fieldAlign, offset);
-		lines.push(`	${field.name}: ${fieldToWgslType(field, true)},`);
-		offset += fieldSize;
+
+		let fieldOffset = roundUp(fieldAlign, cursor);
+		if (field.offset !== undefined) {
+			fieldOffset = Math.max(fieldOffset, field.offset);
+		}
+
+		if (fieldOffset > cursor) {
+			const gap = fieldOffset - cursor;
+			lines.push(`	@size(${gap}) _scs_pad${padIndex++}: u32,`);
+			cursor = fieldOffset;
+		}
+
+		const attrs: string[] = [];
+		const naturalAlign = getNaturalWgslAlignment(field);
+		if (fieldAlign > naturalAlign) {
+			if (!isPowerOfTwo(fieldAlign) || fieldAlign < naturalAlign) {
+				throw new Error(
+					`Cannot emit @align(${fieldAlign}) for field "${field.name}" (natural align ${naturalAlign})`
+				);
+			}
+			attrs.push(`@align(${fieldAlign})`);
+		}
+
+		const wgslType = fieldToWgslType(field, structName, true);
+		const attrPrefix = attrs.length > 0 ? `${attrs.join(" ")} ` : "";
+		lines.push(`	${attrPrefix}${field.name}: ${wgslType},`);
+		cursor = fieldOffset + fieldSize;
 	}
 
 	const targetSize = getStructSize(fields, true);
-	const pad = targetSize - offset;
-	if (pad > 0) {
-		lines.push(`	@size(${pad}) _scs_pad: u32,`);
+	if (targetSize > cursor) {
+		lines.push(`	@size(${targetSize - cursor}) _scs_pad${padIndex++}: u32,`);
 	}
 	lines.push(`}`);
 	prelude += `${lines.join("\n")}\n`;
