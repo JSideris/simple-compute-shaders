@@ -162,6 +162,12 @@ export abstract class Shader {
 		return Shader.initialize(options);
 	}
 
+	/**
+	 * Acquire (or reuse) the shared {@link GPUDevice}. Call once before creating
+	 * shaders, buffers, textures, or samplers.
+	 * @param options Adapter/device request options, or a bring-your-own `device`.
+	 * @returns The active {@link GPUDevice}.
+	 */
 	static initialize(options?: InitializeOptions): Promise<GPUDevice> {
 		if (shaderInitialized && Shader.device) {
 			if (options?.device && options.device !== Shader.device) {

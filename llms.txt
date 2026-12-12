@@ -1,0 +1,71 @@
+# Simple Compute Shaders
+
+> WebGPU wrapper for compute shaders and fullscreen 2D fragment pipelines. TypeScript/JS. Bindings auto-injected into WGSL. Package: `simple-compute-shaders`.
+
+Base URL: https://github.com/JSideris/simple-compute-shaders/blob/master/
+
+### Installation
+```
+npm i simple-compute-shaders
+```
+Call `await Shader.initialize()` once before creating any GPU resources. Optional: `{ adapterOptions, deviceDescriptor, device }`. Subscribe with `Shader.onDeviceLost(listener)`.
+
+### Quick start
+```typescript
+import { Shader, ComputeShader, StorageBuffer } from "simple-compute-shaders";
+await Shader.initialize();
+const buf = new StorageBuffer({ dataType: "array<f32>", size: 64, canCopyDst: true, canCopySrc: true });
+const cs = new ComputeShader({
+  code: `@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>) { data[id.x] = data[id.x] + 1.0; }`,
+  workgroupCount: [1, 1],
+  bindingLayouts: [{ default: [{ type: "storage", name: "data", binding: buf }] }],
+});
+buf.write(new Float32Array(64));
+cs.dispatch();
+const out = await buf.read();
+```
+
+### Exported classes and helpers
+- **Shader** — `initialize`, `getDevice`, `onDeviceLost`, `isInitialized`; instance `ready`, `setBinding`, `swapBindings`, `dispose`/`destroy`, `executionCount`, `time`
+- **ComputeShader** — `workgroupCount`, `workgroupSize`, `entryPoint`, `defines`, `constants`; `dispatch`, `dispatchFor`, `encodePass`, `encodePassFor`, `calcWorkgroups`
+- **RenderShader2d** — `canvas` / `target` / `targetFormat`, `blend`, `writeMask`, `vertexEntryPoint`, `fragmentEntryPoint`, `sizeBufferStyle`; `pass`, `encodePass`, `setTarget`
+- **ShaderBuffer** (+ Storage/Uniform/Indirect) — `write` (sync), `writeEncoded`, `read(offset, length)` (async, elements), struct arrays via `dataType: "struct"` + `structName`/`fields`
+- **ShaderTexture** — dual-usage (`storageAccess` / `sampledAs`), mip-aware `write`, `createRenderView`, `canRenderAttachment`
+- **ShaderSampler** — filter/wrap/`compare`; bind with `type: "var"`
+- **PingPongTexturePair** — `read`/`write`, `swap`, `bind`, `swapAndBind`
+- **ShaderCommandBatch**, `submitPasses`, `recordPasses`, `releasePassRecording`
+- **Workgroups** — `calcWorkgroups`, `dispatchSize`, `normalizeWorkgroupSize`
+- **Blend / profiling** — `resolveBlendState`, `BlendPreset`; `measurePass`, `createTimestampProfiler`
+- **Errors / line maps** — `ShaderCompilationError`, `ShaderValidationError`, `countPreludeLines`, `mapShaderLine`, `formatCompilationMessage`
+
+Property name is **`bindingLayouts`** (type **`BindingGroupDef`**: named groups → `BindingDef[]`).
+
+### WGSL prelude and builtins
+Do not declare bindings or these uniforms — they are injected:
+- `execution_count: u32` (default name; overridable via `executionCountBufferName`)
+- `time: f32` (seconds since first pass/dispatch)
+- Render: `canvas_width`/`canvas_height` (`sizeBufferStyle: "floats"`) or `canvas_size` (`"vector"`)
+
+`defines` → prelude `const`; `constants` → pipeline overridables.
+
+### wgsl-plus syntax
+Use **quoted** binding names:
+```wgsl
+#binding "data"
+#binding "src"
+```
+Compiles to `//#!binding data _x0` comments that this library remaps.
+
+### Common patterns
+- **Ping-pong buffers**: alternate named groups in one layout, select via `dispatch({ bindGroups: { 0: "group2" } })`, or `swapBindings` / `setBinding`
+- **Ping-pong textures**: `PingPongTexturePair` + `swapAndBind(shader, "src", "dst")`
+- **Offscreen**: `new RenderShader2d({ target })` or `pass({ target, loadOp, mipLevel })`
+- **Compute→render chaining**: `submitPasses(enc => { compute.encodePass(enc); render.encodePass(enc); })` after `await shader.ready`
+- **Disposal / device lost**: `dispose()`/`destroy()` on owned resources; shaders do not dispose caller bindings; recreate after `onDeviceLost`
+
+## Docs
+- [Full README](readme.md): human-oriented guide and complete API narrative
+- [Agent cheat sheet](readme.vibe.md): compact typed API patterns for coding agents
+- [Example gallery](examples/gallery/readme.md): Hello Triangle, Game of Life, RPS-9 (`npm run examples`)
+- [NPM package](https://www.npmjs.com/package/simple-compute-shaders): published build
+- [wgsl-plus](https://www.npmjs.com/package/wgsl-plus): WGSL linking and obfuscation

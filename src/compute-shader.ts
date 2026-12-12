@@ -23,10 +23,24 @@ export type ComputeShaderProps = BaseShaderProps & {
 	entryPoint?: string;
 }
 
+/**
+ * Per-dispatch options for {@link ComputeShader.dispatch},
+ * {@link ComputeShader.dispatchFor}, {@link ComputeShader.encodePass}, and
+ * {@link ComputeShader.encodePassFor}.
+ */
 export type ComputePassOptions = {
+	/**
+	 * Select a named bind group per layout index. Keys are layout indices;
+	 * values are group names from {@link BaseShaderProps.bindingLayouts}.
+	 */
 	bindGroups?: Record<number, string>;
 };
 
+/**
+ * General-purpose compute pipeline. Bindings are injected into WGSL; call
+ * {@link dispatch} for a one-shot submit or {@link encodePass} to chain
+ * multiple passes via {@link import("./shader-command-batch").submitPasses}.
+ */
 export default class ComputeShader extends Shader{
 
 	pipeline!: GPUComputePipeline;
@@ -107,6 +121,11 @@ export default class ComputeShader extends Shader{
 		this._encodePassWithCount(commandEncoder, wx, wy, wz, props);
 	}
 
+	/**
+	 * Run one compute dispatch with the constructor `workgroupCount`, then
+	 * submit. Prefer {@link encodePass} when chaining multiple GPU passes.
+	 * @param props Optional bind-group selection for this dispatch.
+	 */
 	dispatch(props?: ComputePassOptions) {
 		this._dispatchWithCount(
 			this.props.workgroupCount[0],

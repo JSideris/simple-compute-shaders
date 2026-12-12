@@ -12,6 +12,12 @@ import type { BlendPreset } from "./blend";
 
 export type { BlendPreset };
 
+/**
+ * Bind-group slot kind used when wiring {@link BindingDef} entries.
+ * Buffer slots: `storage`, `read-only-storage`, `uniform`.
+ * Texture slots: `write-only-texture`, `read-only-texture`, `read-write-texture`,
+ * or `var` for sampled textures / samplers.
+ */
 export type BindingType =
 	| "storage"
 	| "read-only-storage"
@@ -21,8 +27,13 @@ export type BindingType =
 	| "read-write-texture"
 	| "var";
 
+/**
+ * Links a named WGSL binding to a concrete GPU resource.
+ * The library injects `@group` / `@binding` declarations for each entry.
+ */
 export type BindingDef = {
 	type: BindingType;
+	/** WGSL identifier generated for this binding. */
 	name: string;
 	/** Buffer, texture, or sampler resource supplied to the bind group. */
 	binding: ShaderBuffer | ShaderTexture | ShaderSampler;
@@ -38,11 +49,25 @@ export type {
 	ComputeShaderProps,
 };
 
+/**
+ * One bind-group layout: a map of named groups to binding arrays.
+ * Multiple group names enable buffer/texture swapping via `bindGroups`
+ * on `dispatch` / `pass` / `encodePass`.
+ */
 export type BindingGroupDef = Record<string, BindingDef[]>;
 
+/** Value accepted by {@link BaseShaderProps.defines}. */
 export type ShaderDefineValue = number | boolean | string;
 
+/**
+ * Shared constructor props for {@link import("./compute-shader").default | ComputeShader}
+ * and {@link import("./render-shader-2d").default | RenderShader2d}.
+ */
 export type BaseShaderProps = {
+	/**
+	 * WGSL source. Do not declare bindings — they are injected. Pass an array
+	 * of strings to concatenate modular snippets.
+	 */
 	code: string|Array<string>;
 	/**
 	 * Optional GPU object label applied to the shader module, pipeline, layouts,
@@ -50,19 +75,24 @@ export type BaseShaderProps = {
 	 */
 	label?: string;
 	/**
-	 * @default "execution_counter"
+	 * WGSL name for the built-in `u32` execution-count uniform.
+	 * @default "execution_count"
 	 */
 	executionCountBufferName?: string;
 	/**
+	 * When true (default), injects a `u32` uniform that increments each
+	 * `dispatch` / `pass` / `encodePass`.
 	 * @default true
 	 */
 	useExecutionCountBuffer?: boolean;
 
 	/**
+	 * WGSL name for the built-in `f32` time uniform (seconds since first run).
 	 * @default "time"
 	 */
 	timeBufferName?: string;
 	/**
+	 * When true (default), injects a `f32` time uniform.
 	 * @default true
 	 */
 	useTimeBuffer?: boolean;
@@ -81,16 +111,22 @@ export type BaseShaderProps = {
 	constants?: Record<string, number>;
 
 	/**
+	 * Binding layouts for this shader. Each entry is a {@link BindingGroupDef}
+	 * (named groups → binding arrays). An extra trailing layout is appended for
+	 * built-in uniforms when enabled.
 	 * @default []
-	 * @description An array of binding layouts. Each binding layout is a record of binding groups. Each group must have a matching set of bindings.
 	 * @example
 	 * {
-	 * 	bindingGroups: [{
-	 * 		group1: [uniform1, binding1, texture1],
-	 * 		group2: [uniform1, binding2, texture2]
-	 * 	}, {
-	 *      default: [uniform2, uniform3, texture3, texture4]
-	 * }]
+	 * 	bindingLayouts: [{
+	 * 		group1: [
+	 * 			{ type: "storage", name: "current", binding: bufferA },
+	 * 			{ type: "storage", name: "next", binding: bufferB },
+	 * 		],
+	 * 		group2: [
+	 * 			{ type: "storage", name: "current", binding: bufferB },
+	 * 			{ type: "storage", name: "next", binding: bufferA },
+	 * 		],
+	 * 	}]
 	 * }
 	 */
 	bindingLayouts: BindingGroupDef[];
