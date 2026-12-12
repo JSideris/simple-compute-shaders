@@ -21,14 +21,17 @@ type CompilationMessage = {
 
 function mockModuleWithMessages(
 	device: MockDevice,
-	messagesForCode: (code: string) => CompilationMessage[]
+	messagesForModule: (desc: {
+		code: string;
+		label?: string;
+	}) => CompilationMessage[]
 ) {
 	device.createShaderModule.mockImplementation((desc: { code: string; label?: string }) => ({
 		__type: "ShaderModule",
 		code: desc.code,
 		label: desc.label,
 		getCompilationInfo: vi.fn(async () => ({
-			messages: messagesForCode(desc.code).map((m) => ({
+			messages: messagesForModule(desc).map((m) => ({
 				offset: 0,
 				length: 0,
 				...m,
@@ -175,10 +178,12 @@ describe("shader compilation errors and labels", () => {
 		expect(() => new RenderShader2d({
 			code: "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",
 			canvas,
+			label: "no-context",
 			bindingLayouts: [],
 			useTimeBuffer: false,
 			useExecutionCountBuffer: false,
-		})).toThrow();
+		})).toThrow(/webgpu canvas context/);
+		expect(device.pushErrorScope).toHaveBeenCalledWith("validation");
 		expect(device.pushErrorScope).toHaveBeenCalledTimes(1);
 		expect(device.popErrorScope).toHaveBeenCalledTimes(1);
 	});
@@ -290,9 +295,11 @@ describe("shader compilation errors and labels", () => {
 	});
 
 	it("subtracts fragment prelude offsets for RenderShader2d with injected bindings", async () => {
-		// builtins off, one uniform => offset 2; GPU line 4 on fragment module => user line 2
-		mockModuleWithMessages(device, (code) => {
-			if (code.includes("@fragment") || code.includes("frag")) {
+		// builtins off, one uniform => offset 2; GPU line 4 on fragment module => user line 2.
+		// Match on the fragment module label — NOT a substring like "frag", which also
+		// hits `fragPosition` in the default vertex shader.
+		mockModuleWithMessages(device, ({ label }) => {
+			if (label?.endsWith(":fragment")) {
 				return [
 					{
 						type: "error",
@@ -322,11 +329,19 @@ describe("shader compilation errors and labels", () => {
 			useExecutionCountBuffer: false,
 		});
 
-		await expect(shader.ready).rejects.toThrow(/quad-frag/);
-		await expect(shader.ready).rejects.toThrow(/line 2/);
-		await expect(shader.ready).rejects.toThrow(/column 3/);
-		await expect(shader.ready).rejects.toThrow(/fragment boom/);
-		await expect(shader.ready).rejects.toMatchObject({ label: "quad-frag:fragment" });
+		let caught: unknown;
+		try {
+			await shader.ready;
+		} catch (err) {
+			caught = err;
+		}
+		expect(caught).toBeInstanceOf(ShaderCompilationError);
+		expect(caught).toMatchObject({ label: "quad-frag:fragment" });
+		expect(String(caught)).toContain("line 2");
+		expect(String(caught)).toContain("column 3");
+		expect(String(caught)).toContain("fragment boom");
+		expect(String(caught)).toContain("quad-frag:fragment");
+		expect(String(caught)).not.toContain("quad-frag:vertex");
 	});
 
 	it("throws a sync error on dispatch after ready rejected, without unhandled rejection", async () => {
