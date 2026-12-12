@@ -323,6 +323,100 @@ describe("PER-1839: ShaderBuffer staging reuse", () => {
 		expect(staging.destroy).toHaveBeenCalledOnce();
 	});
 
+	it("releases cached staging when copy/submit throws so later reads can reuse it", async () => {
+		const buffer = new StorageBuffer({ dataType: "array<f32>", size: 4, canCopySrc: true });
+
+		const first = buffer.read();
+		const staging = device._buffers.find(isMapReadStaging)!;
+		new Float32Array(staging._mapped!).set([1, 2, 3, 4]);
+		await expect(first).resolves.toEqual(new Float32Array([1, 2, 3, 4]));
+
+		const createCountAfterCache = device.createBuffer.mock.calls.length;
+		const originalCreateEncoder = device.createCommandEncoder.getMockImplementation()!;
+		device.createCommandEncoder.mockImplementationOnce(() => {
+			const encoder = originalCreateEncoder() as {
+				copyBufferToBuffer: ReturnType<typeof vi.fn>;
+				finish: ReturnType<typeof vi.fn>;
+				beginComputePass: ReturnType<typeof vi.fn>;
+				beginRenderPass: ReturnType<typeof vi.fn>;
+			};
+			encoder.copyBufferToBuffer = vi.fn(() => {
+				throw new Error("Invalid buffer offset");
+			});
+			return encoder;
+		});
+
+		await expect(buffer.read(-1, 1)).rejects.toThrow(/Invalid buffer offset/);
+		expect(device._buffers.filter(isMapReadStaging)).toHaveLength(1);
+
+		const reused = buffer.read();
+		expect(device.createBuffer.mock.calls.length).toBe(createCountAfterCache);
+		expect(device._buffers.filter(isMapReadStaging)).toHaveLength(1);
+		new Float32Array(staging._mapped!).set([5, 6, 7, 8]);
+		await expect(reused).resolves.toEqual(new Float32Array([5, 6, 7, 8]));
+		expect(staging.destroy).not.toHaveBeenCalled();
+	});
+
+	it("destroys a temporary staging buffer when copy/submit throws during an overlapping read", async () => {
+		const buffer = new StorageBuffer({ dataType: "array<f32>", size: 2, canCopySrc: true });
+
+		let releaseFirstMap!: () => void;
+		const firstMapGate = new Promise<void>((resolve) => {
+			releaseFirstMap = resolve;
+		});
+		let mapCalls = 0;
+
+		const originalCreateBuffer = device.createBuffer.getMockImplementation()!;
+		device.createBuffer.mockImplementation((desc) => {
+			const created = originalCreateBuffer(desc) as {
+				size: number;
+				usage: number;
+				_mapped: ArrayBuffer | null;
+				getMappedRange: ReturnType<typeof vi.fn>;
+				unmap: ReturnType<typeof vi.fn>;
+				destroy: ReturnType<typeof vi.fn>;
+				mapAsync: ReturnType<typeof vi.fn>;
+			};
+			if (isMapReadStaging(created)) {
+				created.mapAsync = vi.fn(async () => {
+					mapCalls += 1;
+					if (mapCalls === 1) {
+						await firstMapGate;
+					}
+					created._mapped = new ArrayBuffer(created.size);
+					new Float32Array(created._mapped).set([1, 2]);
+				});
+			}
+			return created;
+		});
+
+		const first = buffer.read();
+		await vi.waitFor(() => expect(mapCalls).toBe(1));
+
+		const originalCreateEncoder = device.createCommandEncoder.getMockImplementation()!;
+		device.createCommandEncoder.mockImplementationOnce(() => {
+			const encoder = originalCreateEncoder() as {
+				copyBufferToBuffer: ReturnType<typeof vi.fn>;
+				finish: ReturnType<typeof vi.fn>;
+				beginComputePass: ReturnType<typeof vi.fn>;
+				beginRenderPass: ReturnType<typeof vi.fn>;
+			};
+			encoder.copyBufferToBuffer = vi.fn(() => {
+				throw new Error("submit failed");
+			});
+			return encoder;
+		});
+
+		await expect(buffer.read()).rejects.toThrow(/submit failed/);
+		const stagingBuffers = device._buffers.filter(isMapReadStaging);
+		expect(stagingBuffers.length).toBeGreaterThanOrEqual(2);
+		const temporary = stagingBuffers[1]!;
+		expect(temporary.destroy).toHaveBeenCalledOnce();
+
+		releaseFirstMap();
+		await expect(first).resolves.toEqual(new Float32Array([1, 2]));
+	});
+
 	it("calls unmap() even when mapAsync fails", async () => {
 		const buffer = new StorageBuffer({ dataType: "array<f32>", size: 1, canCopySrc: true });
 		const originalCreateBuffer = device.createBuffer.getMockImplementation()!;

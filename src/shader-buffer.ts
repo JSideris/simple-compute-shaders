@@ -887,18 +887,20 @@ export abstract class ShaderBuffer {
 
 		const gpuBuffer = this.buffer!;
 		const { buffer: stagingBuffer, temporary } = this._acquireStagingBuffer(byteSize);
-
-		// Create a command encoder to record the copy command
-		const commandEncoder = Shader.device.createCommandEncoder();
-
-		// Copy from the source buffer to the staging buffer
-		commandEncoder.copyBufferToBuffer(gpuBuffer, offsetBytes, stagingBuffer, 0, byteSize);
-
-		// Submit the copy command to the GPU queue
-		const commandBuffer = commandEncoder.finish();
-		Shader.device.queue.submit([commandBuffer]);
+		let mapAttempted = false;
 
 		try {
+			// Create a command encoder to record the copy command
+			const commandEncoder = Shader.device.createCommandEncoder();
+
+			// Copy from the source buffer to the staging buffer
+			commandEncoder.copyBufferToBuffer(gpuBuffer, offsetBytes, stagingBuffer, 0, byteSize);
+
+			// Submit the copy command to the GPU queue
+			const commandBuffer = commandEncoder.finish();
+			Shader.device.queue.submit([commandBuffer]);
+
+			mapAttempted = true;
 			try {
 				await stagingBuffer.mapAsync(GPUMapMode.READ);
 			} catch (error) {
@@ -930,10 +932,12 @@ export abstract class ShaderBuffer {
 
 			return data;
 		} finally {
-			try {
-				stagingBuffer.unmap();
-			} catch {
-				// mapAsync may have failed before the buffer was mapped.
+			if (mapAttempted) {
+				try {
+					stagingBuffer.unmap();
+				} catch {
+					// mapAsync may have failed before the buffer was mapped.
+				}
 			}
 
 			if (temporary) {
