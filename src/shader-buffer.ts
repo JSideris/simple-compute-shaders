@@ -217,9 +217,16 @@ function getTypeSize(type: string, fields?: StructField[], uniform: boolean = fa
 	return 4;
 }
 
-/** Array / struct-array element stride: roundUp(alignOf(E), sizeOf(E)). */
+/**
+ * Array element stride: roundUp(alignOf(E), sizeOf(E)).
+ * In the uniform address space the stride must also be a multiple of 16.
+ */
 function getTypeStride(type: string, fields?: StructField[], uniform: boolean = false): number {
-	return roundUp(getTypeAlignment(type, fields, uniform), getTypeSize(type, fields, uniform));
+	let stride = roundUp(getTypeAlignment(type, fields, uniform), getTypeSize(type, fields, uniform));
+	if (uniform) {
+		stride = roundUp(16, stride);
+	}
+	return stride;
 }
 
 /** Stable base name for nested structs (named or parent_field fallback). */
@@ -255,8 +262,58 @@ function fieldToWgslType(field: StructField, parentStructName: string, uniform: 
 	return field.dataType;
 }
 
+function getFieldOffsets(fields: StructField[], uniform: boolean): number[] {
+	let offset = 0;
+	const offsets: number[] = [];
+
+	for (const field of fields) {
+		const fieldAlign = getTypeAlignment(field.dataType, field.fields, uniform);
+		const fieldSize = getTypeSize(field.dataType, field.fields, uniform);
+		offset = roundUp(fieldAlign, offset);
+		if (field.offset !== undefined) {
+			offset = Math.max(offset, field.offset);
+		}
+		offsets.push(offset);
+		offset += fieldSize;
+	}
+
+	return offsets;
+}
+
+/**
+ * True when the host uniform layout diverges from the natural WGSL struct layout
+ * in size, member offsets, or nested companion requirements.
+ */
 function structNeedsUniformPadding(fields: StructField[]): boolean {
-	return getStructSize(fields, true) !== getStructSize(fields, false);
+	if (getStructSize(fields, true) !== getStructSize(fields, false)) {
+		return true;
+	}
+
+	const storageOffsets = getFieldOffsets(fields, false);
+	const uniformOffsets = getFieldOffsets(fields, true);
+	if (storageOffsets.some((offset, index) => offset !== uniformOffsets[index])) {
+		return true;
+	}
+
+	for (const field of fields) {
+		if (field.dataType === "struct" && field.fields && structNeedsUniformPadding(field.fields)) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+function sanitizeWgslTypeName(type: string): string {
+	return type.replace(/[<>]/g, "").replace(/,/g, "_");
+}
+
+function getUniformArrayElementWrapperName(elementType: string): string {
+	return `${sanitizeWgslTypeName(elementType)}_scs_uniform_elem`;
+}
+
+function uniformArrayNeedsElementWrapper(elementType: string, fields?: StructField[]): boolean {
+	return getTypeStride(elementType, fields, true) !== getTypeStride(elementType, fields, false);
 }
 
 /**
@@ -440,12 +497,18 @@ export abstract class ShaderBuffer {
 
 	private needsSerialization(): boolean {
 		const type = this.getSerializedElementType();
-		return /\bbool\b/.test(type) || !!parseMatrixType(type) ||
-			(this.dataType.startsWith("array<") && getTypeStride(type) !== this.getFieldElementCount(type) * 4);
+		if (/\bbool\b/.test(type) || !!parseMatrixType(type)) return true;
+		if (this.dataType.startsWith("array<")) {
+			const tightlyPacked = this.getFieldElementCount(type) * 4;
+			return getTypeStride(type, undefined, this.uniformLayout) !== tightlyPacked;
+		}
+		return false;
 	}
 
 	private getSerializedStride(type: string): number {
-		return this.dataType.startsWith("array<") ? getTypeStride(type) : getTypeSize(type);
+		return this.dataType.startsWith("array<")
+			? getTypeStride(type, undefined, this.uniformLayout)
+			: getTypeSize(type, undefined, this.uniformLayout);
 	}
 
 	private serializeValues(data: ArrayLike<number>): ArrayBuffer {
@@ -909,17 +972,46 @@ export abstract class ShaderBuffer {
 			return typeName;
 		}
 
+		if (this.dataType.startsWith("array<")) {
+			const elementType = this.dataType.match(/array<(.+)>/)?.[1];
+			if (!elementType) throw new Error(`Invalid array type: ${this.dataType}`);
+			const mappedElement = elementType.replace(/\bbool\b/g, "u32");
+			if (this.uniformLayout) {
+				if (uniformArrayNeedsElementWrapper(elementType)) {
+					return `array<${getUniformArrayElementWrapperName(mappedElement)}, ${this.sizeElements}>`;
+				}
+				return `array<${mappedElement}, ${this.sizeElements}>`;
+			}
+			return `array<${mappedElement}>`;
+		}
+
 		return this.dataType.replace(/\bbool\b/g, "u32");
 	}
 
 	/**
-	 * Extra WGSL declarations (padded uniform structs) to prepend before bindings.
+	 * Extra WGSL declarations (padded uniform structs / array element wrappers)
+	 * to prepend before bindings.
 	 */
 	getWgslPrelude(emitted: Set<string> = new Set()): string {
-		if (this.dataType !== "struct" || !this.uniformLayout || !this.structName || !this.structFields) {
-			return "";
+		if (!this.uniformLayout) return "";
+
+		if (this.dataType === "struct") {
+			if (!this.structName || !this.structFields) return "";
+			return buildUniformStructPrelude(this.structName, this.structFields, emitted);
 		}
-		return buildUniformStructPrelude(this.structName, this.structFields, emitted);
+
+		if (this.dataType.startsWith("array<")) {
+			const elementType = this.dataType.match(/array<(.+)>/)?.[1];
+			if (!elementType || !uniformArrayNeedsElementWrapper(elementType)) return "";
+			const mappedElement = elementType.replace(/\bbool\b/g, "u32");
+			const wrapperName = getUniformArrayElementWrapperName(mappedElement);
+			if (emitted.has(wrapperName)) return "";
+			emitted.add(wrapperName);
+			const stride = getTypeStride(elementType, undefined, true);
+			return `struct ${wrapperName} {\n\t@size(${stride}) value: ${mappedElement},\n}\n`;
+		}
+
+		return "";
 	}
 }
 

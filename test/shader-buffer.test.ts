@@ -579,6 +579,36 @@ describe("ShaderBuffer", () => {
 			await expect(pending).resolves.toEqual(new Float32Array([1, 2, 3, 4, 9]));
 		});
 
+		it("pads uniform scalar and vec2 array elements to 16-byte stride", () => {
+			const bytes = captureMappedBytes(() => {
+				new UniformBuffer({
+					dataType: "array<f32>",
+					size: 3,
+					initialValue: [1, 2, 3],
+				});
+			});
+			expect(bytes.byteLength).toBe(48);
+			const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+			expect(view.getFloat32(0, true)).toBe(1);
+			expect(view.getFloat32(16, true)).toBe(2);
+			expect(view.getFloat32(32, true)).toBe(3);
+
+			const vec2 = new UniformBuffer({
+				dataType: "array<vec2<f32>>",
+				size: 2,
+				canCopyDst: true,
+			});
+			expect(vec2.sizeBytes).toBe(32);
+			vec2.write(new Float32Array([1, 2, 3, 4]));
+			const written = device.queue.writeBuffer.mock.calls[0][2] as ArrayBuffer;
+			expect(written.byteLength).toBe(32);
+			const v2 = new DataView(written);
+			expect(v2.getFloat32(0, true)).toBe(1);
+			expect(v2.getFloat32(4, true)).toBe(2);
+			expect(v2.getFloat32(16, true)).toBe(3);
+			expect(v2.getFloat32(20, true)).toBe(4);
+		});
+
 		it("serializes nested uniform structs and explicit offsets at host byte offsets", () => {
 			const nestedBytes = captureMappedBytes(() => {
 				new UniformBuffer({

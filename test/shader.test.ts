@@ -221,4 +221,59 @@ describe("Shader", () => {
 		expect(prelude).toMatch(/y:\s*f32/);
 		expect(buffer.getWgslBindingType()).toBe("array<Spaced_scs_uniform, 2>");
 	});
+
+	it("emits a companion when member offsets differ even if total sizes match", () => {
+		const buffer = new UniformBuffer({
+			dataType: "struct",
+			structName: "SameSize",
+			fields: [
+				{ name: "a", dataType: "f32" },
+				{
+					name: "nested",
+					dataType: "struct",
+					structName: "Tiny",
+					fields: [{ name: "x", dataType: "f32" }],
+				},
+				{ name: "tail", dataType: "vec4<f32>", offset: 32 },
+			],
+		});
+		// Storage and uniform both end at 48, but nested is @4 vs @16.
+		expect(buffer.sizeBytes).toBe(48);
+		const prelude = buffer.getWgslPrelude();
+		expect(prelude).toContain("struct SameSize_scs_uniform");
+		expect(prelude).toMatch(/@align\(16\)\s+nested:\s*Tiny_scs_uniform/);
+		expect(prelude).toMatch(/tail:\s*vec4<f32>/);
+		expect(buffer.getWgslBindingType()).toBe("SameSize_scs_uniform");
+	});
+
+	it("emits fixed-count 16-byte-strided types for uniform arrays", () => {
+		const floats = new UniformBuffer({ dataType: "array<f32>", size: 3, canCopyDst: true });
+		expect(floats.sizeBytes).toBe(48);
+		expect(floats.getWgslBindingType()).toBe("array<f32_scs_uniform_elem, 3>");
+		const floatPrelude = floats.getWgslPrelude();
+		expect(floatPrelude).toContain("struct f32_scs_uniform_elem");
+		expect(floatPrelude).toMatch(/@size\(16\)\s+value:\s*f32/);
+
+		const vec2s = new UniformBuffer({ dataType: "array<vec2<f32>>", size: 2 });
+		expect(vec2s.sizeBytes).toBe(32);
+		expect(vec2s.getWgslBindingType()).toBe("array<vec2f32_scs_uniform_elem, 2>");
+
+		const vec4s = new UniformBuffer({ dataType: "array<vec4<f32>>", size: 2 });
+		expect(vec4s.sizeBytes).toBe(32);
+		expect(vec4s.getWgslBindingType()).toBe("array<vec4<f32>, 2>");
+		expect(vec4s.getWgslPrelude()).toBe("");
+
+		new ComputeShader({
+			code: "@compute @workgroup_size(1) fn main() {}",
+			workgroupCount: [1, 1, 1],
+			bindingLayouts: [{ default: [
+				{ type: "uniform", name: "xs", binding: floats },
+			] }],
+			useTimeBuffer: false,
+			useExecutionCountBuffer: false,
+		});
+		const code = device.createShaderModule.mock.calls[0][0].code;
+		expect(code).toContain("var<uniform> xs: array<f32_scs_uniform_elem, 3>;");
+		expect(code).not.toMatch(/var<uniform> xs: array<f32>/);
+	});
 });
