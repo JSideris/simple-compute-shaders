@@ -418,6 +418,25 @@ function buildUniformStructPrelude(
 	return prelude;
 }
 
+/** Deep-clone struct field trees so buffer construction never mutates caller layouts. */
+function cloneStructFields(fields: StructField[]): StructField[] {
+	return fields.map((field) => ({
+		...field,
+		fields: field.fields ? cloneStructFields(field.fields) : undefined,
+	}));
+}
+
+/** Defensive clone of buffer props, including nested struct field descriptors. */
+function cloneBufferProps(props: BufferProps): BufferProps {
+	if (props.dataType === "struct") {
+		return {
+			...props,
+			fields: cloneStructFields(props.fields),
+		};
+	}
+	return { ...props };
+}
+
 export abstract class ShaderBuffer {
 
 	buffer: GPUBuffer | null;
@@ -435,31 +454,31 @@ export abstract class ShaderBuffer {
 
 		if(!Shader.isInitialized) throw new Error("Call `Shader.initialize()` before creating buffers.");
 
-		this.props = props;
+		this.props = cloneBufferProps(props);
 
 		let bufferUsage = mainUsage;
 		this.uniformLayout = (mainUsage & GPUBufferUsage.UNIFORM) !== 0;
 
-		this.dataType = props.dataType;
+		this.dataType = this.props.dataType;
 
 		// if (props.canMapRead) bufferUsage |= GPUBufferUsage.MAP_READ;
 		// if (props.canMapWrite) bufferUsage |= GPUBufferUsage.MAP_WRITE;
-		if (props.canCopySrc) bufferUsage |= GPUBufferUsage.COPY_SRC;
-		if (props.canCopyDst) bufferUsage |= GPUBufferUsage.COPY_DST;
-		if (props.canQueryResolve) bufferUsage |= GPUBufferUsage.QUERY_RESOLVE;
+		if (this.props.canCopySrc) bufferUsage |= GPUBufferUsage.COPY_SRC;
+		if (this.props.canCopyDst) bufferUsage |= GPUBufferUsage.COPY_DST;
+		if (this.props.canQueryResolve) bufferUsage |= GPUBufferUsage.QUERY_RESOLVE;
 
 		// Handle struct-specific logic
-		if (props.dataType === "struct") {
-			this.structFields = props.fields;
-			this.baseType = this.determineStructBaseType(props.fields);
-			this.sizeElements = "size" in props && typeof props.size === "number" ? props.size : 1;
-			this.structName = props.structName;
+		if (this.props.dataType === "struct") {
+			this.structFields = this.props.fields;
+			this.baseType = this.determineStructBaseType(this.props.fields);
+			this.sizeElements = "size" in this.props && typeof this.props.size === "number" ? this.props.size : 1;
+			this.structName = this.props.structName;
 		} else {
-			this.sizeElements = "size" in props && typeof props.size === "number" ? props.size : 1;
+			this.sizeElements = "size" in this.props && typeof this.props.size === "number" ? this.props.size : 1;
 		}
 
 		this.sizeBytes = calculateBufferSize({
-			dataType: props.dataType,
+			dataType: this.props.dataType,
 			size: this.sizeElements,
 			fields: this.structFields,
 			uniform: this.uniformLayout,
@@ -468,34 +487,34 @@ export abstract class ShaderBuffer {
 		this.buffer = Shader.device.createBuffer({
 			size: this.sizeBytes,
 			usage: bufferUsage,
-			mappedAtCreation: !!props.initialValue,
+			mappedAtCreation: !!this.props.initialValue,
 		});
 
-		if (props.dataType !== "struct") {
-			if (/\bbool\b/.test(props.dataType)) this.baseType = "uint";
-			else if (props.dataType.indexOf("f32") > -1) this.baseType = "float";
-			else if (props.dataType.indexOf("u32") > -1) this.baseType = "uint";
-			else if (props.dataType.indexOf("i32") > -1) this.baseType = "int";
+		if (this.props.dataType !== "struct") {
+			if (/\bbool\b/.test(this.props.dataType)) this.baseType = "uint";
+			else if (this.props.dataType.indexOf("f32") > -1) this.baseType = "float";
+			else if (this.props.dataType.indexOf("u32") > -1) this.baseType = "uint";
+			else if (this.props.dataType.indexOf("i32") > -1) this.baseType = "int";
 		}
 
 
-		if (props.initialValue) {
+		if (this.props.initialValue) {
 			try {
-				if (props.dataType === "struct") {
+				if (this.props.dataType === "struct") {
 					// For structs, interpret the ArrayLike as a flattened representation
-					const buffer = this.serializeStructFromArray(props.initialValue, this.structFields!, this.sizeElements);
+					const buffer = this.serializeStructFromArray(this.props.initialValue, this.structFields!, this.sizeElements);
 					new Uint8Array(this.buffer.getMappedRange()).set(new Uint8Array(buffer));
 				} else if (this.needsSerialization()) {
-					new Uint8Array(this.buffer.getMappedRange()).set(new Uint8Array(this.serializeValues(props.initialValue)));
+					new Uint8Array(this.buffer.getMappedRange()).set(new Uint8Array(this.serializeValues(this.props.initialValue)));
 				} else {
 					if (this.baseType == "float") {
-						new Float32Array(this.buffer.getMappedRange()).set(props.initialValue);
+						new Float32Array(this.buffer.getMappedRange()).set(this.props.initialValue);
 					}
 					else if (this.baseType == "uint") {
-						new Uint32Array(this.buffer.getMappedRange()).set(props.initialValue);
+						new Uint32Array(this.buffer.getMappedRange()).set(this.props.initialValue);
 					}
 					else if (this.baseType == "int") {
-						new Int32Array(this.buffer.getMappedRange()).set(props.initialValue);
+						new Int32Array(this.buffer.getMappedRange()).set(this.props.initialValue);
 					}
 				}
 			} catch (error) {

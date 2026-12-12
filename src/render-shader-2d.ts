@@ -50,7 +50,8 @@ export type RenderShader2dProps = BaseShaderProps & {
 
 export default class RenderShader2d extends Shader{
 	pipeline!: GPURenderPipeline;
-	props: RenderShader2dProps;
+	/** Initialized by `Shader` via a defensive clone; narrowed here for render props. */
+	props!: RenderShader2dProps;
 	vertexBuffer?: GPUBuffer;
 	widthBuffer?: UniformBuffer;
 	heightBuffer?: UniformBuffer;
@@ -63,7 +64,7 @@ export default class RenderShader2d extends Shader{
 
 	constructor(props: RenderShader2dProps){
 		super(props);
-		this.props = props;
+		// Keep the defensive clone from Shader; do not reassign the caller object.
 		this._shaderLabel = props.label ?? "RenderShader2d";
 
 		{ // Default prop values.

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { getCurrentTime, isValidWebGpuVarName } from "../src/util";
+import { cloneRecordOfArrays, getCurrentTime, isValidWebGpuVarName } from "../src/util";
 
 describe("isValidWebGpuVarName", () => {
 	it("accepts typical WGSL identifiers", () => {
@@ -23,6 +23,18 @@ describe("isValidWebGpuVarName", () => {
 		expect(isValidWebGpuVarName("uniform")).toBe(false);
 		expect(isValidWebGpuVarName("f32")).toBe(false);
 		expect(isValidWebGpuVarName("array")).toBe(false);
+	});
+});
+
+describe("cloneRecordOfArrays", () => {
+	it("clones the record and each array value without sharing references", () => {
+		const original = { a: [1, 2], b: [3] };
+		const cloned = cloneRecordOfArrays(original);
+		expect(cloned).toEqual(original);
+		expect(cloned).not.toBe(original);
+		expect(cloned.a).not.toBe(original.a);
+		cloned.a.push(9);
+		expect(original.a).toEqual([1, 2]);
 	});
 });
 

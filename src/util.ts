@@ -15,3 +15,14 @@ export function isValidWebGpuVarName(name: string): boolean {
 export function getCurrentTime(): number {
 	return performance ? (performance.now() / 1000) : (Date.now() / 1000);
 }
+
+/** Shallow-clone a record whose values are arrays (e.g. bind-group layouts). */
+export function cloneRecordOfArrays<T>(
+	record: Record<string, T[]>
+): Record<string, T[]> {
+	const next: Record<string, T[]> = {};
+	for (const key of Object.keys(record)) {
+		next[key] = [...record[key]];
+	}
+	return next;
+}
