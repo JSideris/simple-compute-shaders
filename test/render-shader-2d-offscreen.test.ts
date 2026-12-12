@@ -310,6 +310,56 @@ describe("RenderShader2d offscreen targets (PER-1847)", () => {
 			expect(widthWrite).toHaveBeenCalledWith(new Float32Array([8]));
 			expect(heightWrite).toHaveBeenCalledWith(new Float32Array([8]));
 		});
+
+		it("updates size uniforms when switching mip levels on the same texture", () => {
+			const target = createRenderTarget({ width: 32, height: 32, mipLevelCount: 3 });
+			const shader = new RenderShader2d({
+				code: FRAGMENT,
+				target,
+				bindingLayouts: [],
+				useTimeBuffer: false,
+				useExecutionCountBuffer: false,
+			});
+			const widthWrite = vi.spyOn(shader.widthBuffer!, "write");
+			const heightWrite = vi.spyOn(shader.heightBuffer!, "write");
+
+			shader.pass({ mipLevel: 2 });
+			expect(Array.from(widthWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([8]);
+			expect(Array.from(heightWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([8]);
+
+			shader.pass({ mipLevel: 0 });
+			expect(Array.from(widthWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([32]);
+			expect(Array.from(heightWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([32]);
+
+			shader.pass({ mipLevel: 1 });
+			expect(Array.from(widthWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([16]);
+			expect(Array.from(heightWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([16]);
+		});
+
+		it("clamps non-power-of-two mip size uniforms to at least 1", () => {
+			const target = createRenderTarget({ width: 5, height: 3, mipLevelCount: 4 });
+			const shader = new RenderShader2d({
+				code: FRAGMENT,
+				target,
+				bindingLayouts: [],
+				useTimeBuffer: false,
+				useExecutionCountBuffer: false,
+			});
+			const widthWrite = vi.spyOn(shader.widthBuffer!, "write");
+			const heightWrite = vi.spyOn(shader.heightBuffer!, "write");
+
+			shader.pass({ mipLevel: 1 });
+			expect(Array.from(widthWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([2]);
+			expect(Array.from(heightWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([1]);
+
+			shader.pass({ mipLevel: 0 });
+			expect(Array.from(widthWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([5]);
+			expect(Array.from(heightWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([3]);
+
+			shader.pass({ mipLevel: 3 });
+			expect(Array.from(widthWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([1]);
+			expect(Array.from(heightWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([1]);
+		});
 	});
 
 	describe("multi-pass texture workflows", () => {
@@ -407,21 +457,39 @@ describe("RenderShader2d offscreen targets (PER-1847)", () => {
 			expect(() => shader.pass({ target })).toThrow(/format/i);
 		});
 
-		it("rejects multisampled render targets", () => {
-			const target = new ShaderTexture({
-				dataType: "texture_multisampled_2d<f32>",
-				format: "rgba8unorm",
-				width: 8,
-				height: 8,
-				sampleCount: 4,
-				canRenderAttachment: true,
-			});
+		it("rejects multisampled render targets on pass, setTarget, and construction", () => {
+			const makeMsaa = () =>
+				new ShaderTexture({
+					dataType: "texture_multisampled_2d<f32>",
+					format: "rgba8unorm",
+					width: 8,
+					height: 8,
+					sampleCount: 4,
+					canRenderAttachment: true,
+				});
+
+			expect(
+				() =>
+					new RenderShader2d({
+						code: FRAGMENT,
+						target: makeMsaa(),
+						bindingLayouts: [],
+						sizeBufferStyle: "none",
+						useTimeBuffer: false,
+						useExecutionCountBuffer: false,
+					})
+			).toThrow(/sampleCount/i);
+
 			const shader = new RenderShader2d({
 				code: FRAGMENT,
 				targetFormat: "rgba8unorm",
 				bindingLayouts: [],
+				sizeBufferStyle: "none",
+				useTimeBuffer: false,
+				useExecutionCountBuffer: false,
 			});
-			expect(() => shader.pass({ target })).toThrow(/sampleCount/i);
+			expect(() => shader.setTarget(makeMsaa())).toThrow(/sampleCount/i);
+			expect(() => shader.pass({ target: makeMsaa() })).toThrow(/sampleCount/i);
 		});
 
 		it("rejects pass with no canvas and no target", () => {

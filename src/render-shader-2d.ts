@@ -166,6 +166,7 @@ export default class RenderShader2d extends Shader{
 			this._colorTargetFormat = colorFormat;
 			this.targetFormat = colorFormat;
 			if (hasTarget) {
+				this._assertValidRenderTarget(this.props.target!);
 				this.defaultTarget = this.props.target;
 			}
 		}
@@ -249,7 +250,7 @@ export default class RenderShader2d extends Shader{
 			this.props.target = undefined;
 			return;
 		}
-		this._assertCompatibleTargetFormat(target);
+		this._assertValidRenderTarget(target);
 		this.defaultTarget = target;
 		this.props.target = target;
 	}
@@ -360,9 +361,17 @@ export default class RenderShader2d extends Shader{
 			this._assertValidRenderTarget(target);
 		}
 
-		const mipScale = 2 ** (props?.mipLevel ?? 0);
-		const width = target ? Math.max(1, Math.floor(target.width / mipScale)) : this.props.canvas!.width;
-		const height = target ? Math.max(1, Math.floor(target.height / mipScale)) : this.props.canvas!.height;
+		let width: number;
+		let height: number;
+		if (target) {
+			const mipLevel = props?.mipLevel ?? 0;
+			const extent = target.getMipExtent(mipLevel);
+			width = extent.width;
+			height = extent.height;
+		} else {
+			width = this.props.canvas!.width;
+			height = this.props.canvas!.height;
+		}
 
 		{ // Update built-in buffers
 			if(this.widthBuffer && width !== this.lastWidth) {
@@ -451,8 +460,12 @@ export default class RenderShader2d extends Shader{
 		}
 
 		this._assertCompatibleTargetFormat(target);
-		if (target.sampleCount !== 1) {
-			throw new Error("Render target sampleCount must be 1.");
+
+		const sampleCount = this._getTargetSampleCount(target);
+		if (sampleCount !== 1) {
+			throw new Error(
+				`Render target sampleCount must be 1 (got ${sampleCount}). Multisampled offscreen targets are not supported yet.`
+			);
 		}
 
 		if (!Number.isFinite(target.width) || target.width < 1
@@ -468,6 +481,15 @@ export default class RenderShader2d extends Shader{
 				`Render target must use a 2d or 2d-array view dimension, got "${viewDim}".`
 			);
 		}
+	}
+
+	/** Prefer the underlying GPUTexture sampleCount when available. */
+	private _getTargetSampleCount(target: ShaderTexture): number {
+		const gpu = target.texture as GPUTexture | null;
+		if (gpu && typeof gpu.sampleCount === "number") {
+			return Number(gpu.sampleCount);
+		}
+		return target.sampleCount;
 	}
 
 	private _resolveTargetView(
