@@ -1,5 +1,6 @@
 import { Shader } from "./shader";
 import { UniformBuffer } from "./shader-buffer";
+import { ShaderTexture } from "./shader-texture";
 import type { BaseShaderProps, BindingDef } from "./shader-types";
 import { isValidWebGpuVarName } from "./util";
 
@@ -20,8 +21,80 @@ fn main(
 }
 `
 
+/**
+ * Per-pass options for {@link RenderShader2d.pass}.
+ * Extends the existing `bindGroups` selector with offscreen target and
+ * color-attachment load/store controls.
+ */
+export type RenderPassOptions = {
+	bindGroups?: Record<number, string>;
+	/**
+	 * Offscreen color target for this pass. When omitted, uses
+	 * {@link RenderShader2d.defaultTarget} or the configured canvas.
+	 */
+	target?: ShaderTexture;
+	/**
+	 * Clear color used when `loadOp` is `"clear"`.
+	 * @default { r: 0, g: 0, b: 0, a: 1 }
+	 */
+	clearValue?: GPUColor;
+	/** Alias for {@link RenderPassOptions.clearValue}. */
+	clearColor?: GPUColor;
+	/**
+	 * @default "clear"
+	 */
+	loadOp?: GPULoadOp;
+	/**
+	 * @default "store"
+	 */
+	storeOp?: GPUStoreOp;
+	/**
+	 * Explicit color-attachment view. When omitted, uses `target.view` or a
+	 * single-mip {@link ShaderTexture.createRenderView} when needed.
+	 *
+	 * Views from {@link ShaderTexture.createRenderView} carry mip metadata so
+	 * size uniforms match the view's mip even when `mipLevel` is omitted.
+	 * A createRenderView view must belong to the selected pass target (the
+	 * per-pass `target`, else the default constructor/`setTarget` target);
+	 * a view from a different `ShaderTexture` throws.
+	 * Raw external `GPUTextureView`s have no metadata — pass `mipLevel` to
+	 * size uniforms for non-base mips (defaults to 0).
+	 */
+	view?: GPUTextureView;
+	/**
+	 * Mip level used for size uniforms (`canvas_width` / `canvas_height` /
+	 * `canvas_size`) and for auto-created attachment views when `view` is
+	 * omitted.
+	 *
+	 * - With `view` from {@link ShaderTexture.createRenderView}: optional; when
+	 *   omitted, the tracked createRenderView mip is used. When provided, must
+	 *   match that tracked mip.
+	 * - With a raw external `view`: optional; defaults to `0` for size uniforms.
+	 * - Without `view`: selects the auto-created render view mip (default `0`).
+	 */
+	mipLevel?: number;
+	/** Base array layer for the auto-created render view (ignored when `view` is set). */
+	baseArrayLayer?: number;
+};
+
 export type RenderShader2dProps = BaseShaderProps & {
-	canvas: HTMLCanvasElement;
+	/**
+	 * Onscreen canvas target. Optional when `target` or `targetFormat` is
+	 * provided for headless / offscreen rendering.
+	 */
+	canvas?: HTMLCanvasElement;
+	/**
+	 * Default offscreen render target (caller-owned; never disposed by the
+	 * shader). Implies the pipeline color format from `target.format`.
+	 */
+	target?: ShaderTexture;
+	/**
+	 * Pipeline color-target format. Required (alone or via `target`/`canvas`)
+	 * so offscreen shaders can omit `canvas`. When both `target` and
+	 * `targetFormat` are set they must match. When `canvas` is also provided,
+	 * the format must equal `Shader.presentationFormat`.
+	 */
+	targetFormat?: GPUTextureFormat;
 	// blendMode?: 0
 } & (
 	{
@@ -56,11 +129,15 @@ export default class RenderShader2d extends Shader{
 	widthBuffer?: UniformBuffer;
 	heightBuffer?: UniformBuffer;
 	sizeVectorBuffer?: UniformBuffer;
+	/** Resolved pipeline color-target format (canvas presentation or offscreen). */
+	targetFormat!: GPUTextureFormat;
+	/** Current default offscreen target from props / {@link setTarget}. */
+	defaultTarget?: ShaderTexture;
 
-	
 	private lastHeight: number = -1;
 	private lastWidth: number = -1;
-	private canvasContext!: GPUCanvasContext;
+	private canvasContext?: GPUCanvasContext;
+	private _colorTargetFormat!: GPUTextureFormat;
 
 	constructor(props: RenderShader2dProps){
 		super(props);
@@ -72,6 +149,44 @@ export default class RenderShader2d extends Shader{
 			if(this.props.sizeBufferStyle == "floats" && !this.props.canvasWidthName) this.props.canvasWidthName = "canvas_width";
 			if(this.props.sizeBufferStyle == "floats" && !this.props.canvasHeightName) this.props.canvasHeightName = "canvas_height";
 			if(this.props.sizeBufferStyle == "vector" && !this.props.canvasSizeName) this.props.canvasSizeName = "canvas_size";
+		}
+
+		{ // Target / canvas contract.
+			const hasCanvas = !!this.props.canvas;
+			const hasTarget = !!this.props.target;
+			const hasTargetFormat = !!this.props.targetFormat;
+			if (!hasCanvas && !hasTarget && !hasTargetFormat) {
+				throw new Error(
+					"RenderShader2d requires a canvas, an offscreen target, or targetFormat."
+				);
+			}
+
+			let colorFormat: GPUTextureFormat;
+			if (hasTarget) {
+				colorFormat = this.props.target!.format;
+				if (hasTargetFormat && this.props.targetFormat !== colorFormat) {
+					throw new Error(
+						`targetFormat "${this.props.targetFormat}" does not match target texture format "${colorFormat}".`
+					);
+				}
+			} else if (hasTargetFormat) {
+				colorFormat = this.props.targetFormat!;
+			} else {
+				colorFormat = Shader.presentationFormat;
+			}
+
+			if (hasCanvas && (hasTarget || hasTargetFormat) && colorFormat !== Shader.presentationFormat) {
+				throw new Error(
+					`Offscreen target format "${colorFormat}" conflicts with canvas presentation format "${Shader.presentationFormat}". Omit canvas, or use a target whose format matches the presentation format.`
+				);
+			}
+
+			this._colorTargetFormat = colorFormat;
+			this.targetFormat = colorFormat;
+			if (hasTarget) {
+				this._assertValidRenderTarget(this.props.target!);
+				this.defaultTarget = this.props.target;
+			}
 		}
 
 		{ // Validation
@@ -142,6 +257,22 @@ export default class RenderShader2d extends Shader{
 		}
 	}
 
+	/**
+	 * Set or clear the default offscreen render target used when `pass()` is
+	 * called without a per-pass `target`. Caller-owned — never disposed here.
+	 */
+	setTarget(target: ShaderTexture | null | undefined): void {
+		this._throwIfUnusable();
+		if (!target) {
+			this.defaultTarget = undefined;
+			this.props.target = undefined;
+			return;
+		}
+		this._assertValidRenderTarget(target);
+		this.defaultTarget = target;
+		this.props.target = target;
+	}
+
 	_configurePipeline(fragmentCode: string, layouts: GPUBindGroupLayout[]): void {
 		const label = this._shaderLabel;
 
@@ -189,7 +320,7 @@ export default class RenderShader2d extends Shader{
 					entryPoint: 'main',
 					targets: [
 						{
-							format: Shader.presentationFormat,
+							format: this._colorTargetFormat,
 						},
 					],
 				},
@@ -197,14 +328,14 @@ export default class RenderShader2d extends Shader{
 			});
 		}
 
-		{ // Get and configure the canvas context.
+		if (this.props.canvas) { // Get and configure the canvas context.
 			let context = this.props.canvas.getContext('webgpu') as GPUCanvasContext | null;
 			if(!context){
 				throw new Error("Failed to get a webgpu canvas context.");
 			}
 			context.configure({
 				device: Shader.device,
-				format: Shader.presentationFormat,
+				format: this._colorTargetFormat,
 				alphaMode: 'premultiplied',
 			});
 			this.canvasContext = context;
@@ -216,33 +347,52 @@ export default class RenderShader2d extends Shader{
 				-1.0,  1.0, 0.0, 1.0, // Top-left
 				 1.0, -1.0, 0.0, 1.0, // Bottom-right
 				-1.0, -1.0, 0.0, 1.0, // Bottom-left
-				
+
 				// Second triangle
 				-1.0,  1.0, 0.0, 1.0, // Top-left
 				 1.0,  1.0, 0.0, 1.0, // Top-right
 				 1.0, -1.0, 0.0, 1.0, // Bottom-right
 			]);
-	
+
 			this.vertexBuffer = Shader.device.createBuffer({
 				size: quadVertices.byteLength,
 				usage: GPUBufferUsage.VERTEX,
 				mappedAtCreation: true,
 			});
-	
+
 			new Float32Array(this.vertexBuffer.getMappedRange()).set(quadVertices);
 			this.vertexBuffer.unmap();
 		}
 	}
 
-	pass(props?:{
-		bindGroups?: Record<number, string>
-	}) {
+	pass(props?: RenderPassOptions) {
 		this._throwIfUnusable();
 
-		{ // Update built-in buffers
-			const width = this.props.canvas.width;
-			const height = this.props.canvas.height;
+		const target = props?.target ?? this.defaultTarget;
+		const useCanvas = !target;
+		if (useCanvas && !this.canvasContext) {
+			throw new Error(
+				"No render target: pass({ target }) or setTarget(...), or construct with a canvas."
+			);
+		}
+		if (target) {
+			this._assertValidRenderTarget(target);
+			this._assertViewBelongsToTarget(target, props);
+		}
 
+		let width: number;
+		let height: number;
+		if (target) {
+			const mipLevel = this._resolvePassMipLevel(target, props);
+			const extent = target.getMipExtent(mipLevel);
+			width = extent.width;
+			height = extent.height;
+		} else {
+			width = this.props.canvas!.width;
+			height = this.props.canvas!.height;
+		}
+
+		{ // Update built-in buffers
 			if(this.widthBuffer && width !== this.lastWidth) {
 				this.widthBuffer.write(new Float32Array([width]));
 				this.lastWidth = width;
@@ -263,16 +413,22 @@ export default class RenderShader2d extends Shader{
 			this._updateBuiltinTimeAndCountBuffers();
 		}
 
-		// This needs to be recreated each frame because the texture is lost after each pass.
-		let view = this.canvasContext.getCurrentTexture().createView();
+		const view = target
+			? this._resolveTargetView(target, props)
+			// Canvas swap-chain textures are lost after each submit.
+			: this.canvasContext!.getCurrentTexture().createView();
+
+		const clearValue = props?.clearValue ?? props?.clearColor ?? { r: 0, g: 0, b: 0, a: 1 };
+		const loadOp = props?.loadOp ?? "clear";
+		const storeOp = props?.storeOp ?? "store";
 
 		let renderPassDescriptor: GPURenderPassDescriptor = {
 			colorAttachments: [
 				{
-					view: view,
-					loadOp: "clear",
-					storeOp: "store",
-					clearValue: { r: 0, g: 0, b: 0, a: 1 }
+					view,
+					loadOp,
+					storeOp,
+					clearValue,
 				},
 			],
 		};
@@ -295,6 +451,130 @@ export default class RenderShader2d extends Shader{
 
 	}
 
+	private _assertCompatibleTargetFormat(target: ShaderTexture): void {
+		if (target.format !== this._colorTargetFormat) {
+			throw new Error(
+				`Render target format "${target.format}" does not match pipeline target format "${this._colorTargetFormat}".`
+			);
+		}
+	}
+
+	private _assertValidRenderTarget(target: ShaderTexture): void {
+		if (!target.texture || !target.view) {
+			throw new Error("Texture has been disposed.");
+		}
+		// Prefer the texture's own usability checks (device-lost / disposed).
+		try {
+			target.getBindGroupResource();
+		} catch (error) {
+			if (error instanceof Error) throw error;
+			throw new Error("Texture has been disposed.");
+		}
+
+		const usage = target.getUsageFlags();
+		if ((usage & GPUTextureUsage.RENDER_ATTACHMENT) === 0) {
+			throw new Error(
+				`Render target is missing GPUTextureUsage.RENDER_ATTACHMENT (set canRenderAttachment: true when creating the ShaderTexture).`
+			);
+		}
+
+		this._assertCompatibleTargetFormat(target);
+
+		const sampleCount = this._getTargetSampleCount(target);
+		if (sampleCount !== 1) {
+			throw new Error(
+				`Render target sampleCount must be 1 (got ${sampleCount}). Multisampled offscreen targets are not supported yet.`
+			);
+		}
+
+		if (!Number.isFinite(target.width) || target.width < 1
+			|| !Number.isFinite(target.height) || target.height < 1) {
+			throw new Error(
+				`Render target dimensions must be >= 1, got ${target.width}x${target.height}.`
+			);
+		}
+
+		const viewDim = target.getViewDimension();
+		if (viewDim !== "2d" && viewDim !== "2d-array") {
+			throw new Error(
+				`Render target must use a 2d or 2d-array view dimension, got "${viewDim}".`
+			);
+		}
+	}
+
+	/** Prefer the underlying GPUTexture sampleCount when available. */
+	private _getTargetSampleCount(target: ShaderTexture): number {
+		const gpu = target.texture as GPUTexture | null;
+		if (gpu && typeof gpu.sampleCount === "number") {
+			return Number(gpu.sampleCount);
+		}
+		return target.sampleCount;
+	}
+
+	/**
+	 * Ensure a createRenderView `view` belongs to the selected pass target.
+	 * Raw external views (no metadata) are allowed without this check.
+	 */
+	private _assertViewBelongsToTarget(target: ShaderTexture, props?: RenderPassOptions): void {
+		if (!props?.view) return;
+		const tracked = ShaderTexture.getRenderViewMeta(props.view);
+		if (tracked && tracked.texture !== target) {
+			throw new Error(
+				"Render pass view belongs to a different ShaderTexture than the selected target."
+			);
+		}
+	}
+
+	/**
+	 * Resolve the mip level that drives size uniforms (and auto views).
+	 * Prefers explicit `mipLevel`, then createRenderView metadata, else 0.
+	 */
+	private _resolvePassMipLevel(target: ShaderTexture, props?: RenderPassOptions): number {
+		const tracked = props?.view ? ShaderTexture.getRenderViewMeta(props.view) : undefined;
+
+		if (props?.mipLevel !== undefined) {
+			const mipLevel = props.mipLevel;
+			if (!Number.isInteger(mipLevel) || mipLevel < 0 || mipLevel >= target.mipLevelCount) {
+				throw new Error(
+					`Render pass mipLevel must be in [0, ${target.mipLevelCount - 1}], got ${mipLevel}.`
+				);
+			}
+			if (tracked && tracked.mipLevel !== mipLevel) {
+				throw new Error(
+					`Render pass mipLevel ${mipLevel} does not match createRenderView mipLevel ${tracked.mipLevel}.`
+				);
+			}
+			return mipLevel;
+		}
+
+		if (tracked) {
+			return tracked.mipLevel;
+		}
+
+		return 0;
+	}
+
+	private _resolveTargetView(
+		target: ShaderTexture,
+		props?: RenderPassOptions
+	): GPUTextureView {
+		if (props?.view) return props.view;
+
+		const needsExplicitView =
+			props?.mipLevel != null
+			|| props?.baseArrayLayer != null
+			|| target.mipLevelCount > 1
+			|| target.depthOrArrayLayers > 1;
+
+		if (needsExplicitView) {
+			return target.createRenderView({
+				mipLevel: props?.mipLevel,
+				baseArrayLayer: props?.baseArrayLayer,
+			});
+		}
+		return target.view!;
+	}
+
 	dispose(): void {
 		if (this._disposed) return;
 
@@ -314,7 +594,9 @@ export default class RenderShader2d extends Shader{
 			this.vertexBuffer.destroy();
 		}
 		this.vertexBuffer = undefined;
-		this.canvasContext = undefined as unknown as GPUCanvasContext;
+		this.canvasContext = undefined;
+		// Caller-owned defaultTarget / props.target are intentionally not disposed.
+		this.defaultTarget = undefined;
 
 		super.dispose();
 	}

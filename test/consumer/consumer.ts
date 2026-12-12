@@ -18,10 +18,12 @@ import type {
 	ComputeShaderProps,
 	MappedShaderLine,
 	RenderShader2dProps,
+	RenderPassOptions,
 	TextureProps,
 	SamplerProps,
 	PingPongTexturePairProps,
 	TextureBindingRole,
+	ShaderTextureRenderViewMeta,
 	ShaderBindingResource,
 	WgslTexture,
 	WgslSampler,
@@ -34,6 +36,7 @@ type AssertFalse<T extends false> = T;
 type _BaseShaderPropsIsNotAny = AssertFalse<IsAny<BaseShaderProps>>;
 type _ComputeShaderPropsIsNotAny = AssertFalse<IsAny<ComputeShaderProps>>;
 type _RenderShader2dPropsIsNotAny = AssertFalse<IsAny<RenderShader2dProps>>;
+type _RenderPassOptionsIsNotAny = AssertFalse<IsAny<RenderPassOptions>>;
 type _BufferPropsIsNotAny = AssertFalse<IsAny<BufferProps>>;
 type _BindingDefIsNotAny = AssertFalse<IsAny<BindingDef>>;
 type _BindingTypeIsNotAny = AssertFalse<IsAny<BindingType>>;
@@ -41,6 +44,7 @@ type _TexturePropsIsNotAny = AssertFalse<IsAny<TextureProps>>;
 type _SamplerPropsIsNotAny = AssertFalse<IsAny<SamplerProps>>;
 type _PingPongTexturePairPropsIsNotAny = AssertFalse<IsAny<PingPongTexturePairProps>>;
 type _TextureBindingRoleIsNotAny = AssertFalse<IsAny<TextureBindingRole>>;
+type _ShaderTextureRenderViewMetaIsNotAny = AssertFalse<IsAny<ShaderTextureRenderViewMeta>>;
 type _ShaderBindingResourceIsNotAny = AssertFalse<IsAny<ShaderBindingResource>>;
 type _WgslTextureIsNotAny = AssertFalse<IsAny<WgslTexture>>;
 type _WgslSamplerIsNotAny = AssertFalse<IsAny<WgslSampler>>;
@@ -64,6 +68,19 @@ const renderOk: RenderShader2dProps = {
 	code: "fn main() {}",
 	bindingLayouts: [],
 	canvas: null as unknown as HTMLCanvasElement,
+};
+
+const renderOffscreenOk: RenderShader2dProps = {
+	code: "fn main() {}",
+	bindingLayouts: [],
+	targetFormat: "rgba8unorm",
+};
+
+const renderPassOk: RenderPassOptions = {
+	loadOp: "load",
+	storeOp: "store",
+	clearValue: { r: 0, g: 0, b: 0, a: 1 },
+	mipLevel: 0,
 };
 
 const bufferOk: BufferProps = {
@@ -91,6 +108,11 @@ const pingPongOk: PingPongTexturePairProps = {
 };
 
 const roleOk: TextureBindingRole = "storage";
+const renderViewMetaOk: ShaderTextureRenderViewMeta = {
+	mipLevel: 0,
+	baseArrayLayer: 0,
+	texture: null as unknown as ShaderTexture,
+};
 const resourceOk: ShaderBindingResource = null as unknown as ShaderBindingResource;
 
 const bindingOk: BindingDef = {
@@ -102,11 +124,14 @@ const bindingOk: BindingDef = {
 void baseOk;
 void computeOk;
 void renderOk;
+void renderOffscreenOk;
+void renderPassOk;
 void bufferOk;
 void textureOk;
 void samplerOk;
 void pingPongOk;
 void roleOk;
+void renderViewMetaOk;
 void resourceOk;
 void bindingOk;
 void ShaderCompilationError;
@@ -141,6 +166,13 @@ const renderBad: RenderShader2dProps = {
 	notARealRenderProp: true,
 };
 void renderBad;
+
+const renderPassBad: RenderPassOptions = {
+	loadOp: "clear",
+	// @ts-expect-error RenderPassOptions must reject unknown props (not any)
+	notARealPassProp: true,
+};
+void renderPassBad;
 
 const bufferBad: BufferProps = {
 	dataType: "f32",

@@ -76,6 +76,7 @@ export type MockDevice = {
 		draw: ReturnType<typeof vi.fn>;
 		end: ReturnType<typeof vi.fn>;
 	} | null;
+	_lastRenderPassDescriptor: GPURenderPassDescriptor | null;
 };
 
 function installGpuConstants(): void {
@@ -109,6 +110,7 @@ export function createMockDevice(): MockDevice {
 	const samplers: MockSampler[] = [];
 	let lastComputePass: MockDevice["_lastComputePass"] = null;
 	let lastRenderPass: MockDevice["_lastRenderPass"] = null;
+	let lastRenderPassDescriptor: GPURenderPassDescriptor | null = null;
 
 	const device: MockDevice = {
 		_buffers: buffers,
@@ -116,6 +118,7 @@ export function createMockDevice(): MockDevice {
 		_samplers: samplers,
 		_lastComputePass: null,
 		_lastRenderPass: null,
+		_lastRenderPassDescriptor: null,
 		createBuffer: vi.fn(({ size, usage, mappedAtCreation, label }: {
 			size: number;
 			usage: number;
@@ -228,6 +231,8 @@ export function createMockDevice(): MockDevice {
 		createCommandEncoder: vi.fn(() => {
 			lastComputePass = null;
 			lastRenderPass = null;
+			lastRenderPassDescriptor = null;
+			device._lastRenderPassDescriptor = null;
 			return {
 				beginComputePass: vi.fn(() => {
 					lastComputePass = {
@@ -239,7 +244,9 @@ export function createMockDevice(): MockDevice {
 					device._lastComputePass = lastComputePass;
 					return lastComputePass;
 				}),
-				beginRenderPass: vi.fn(() => {
+				beginRenderPass: vi.fn((descriptor: GPURenderPassDescriptor) => {
+					lastRenderPassDescriptor = descriptor;
+					device._lastRenderPassDescriptor = descriptor;
 					lastRenderPass = {
 						setPipeline: vi.fn(),
 						setBindGroup: vi.fn(),
