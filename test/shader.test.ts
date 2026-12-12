@@ -138,12 +138,15 @@ describe("Shader", () => {
 		});
 		const code = device.createShaderModule.mock.calls[0][0].code;
 		expect(code).toContain("values: array<Item, 2>;");
-		// Uniform address space lays Item out with align/size 16, so array<Item, 3> is valid.
-		expect(code).toContain("var<uniform> items: array<Item, 3>;");
+		// Uniform arrays need an explicit 16-byte element stride via @size padding.
+		expect(code).toContain("struct Item_scs_uniform");
+		expect(code).toMatch(/@size\(12\)\s+_scs_pad:\s*u32/);
+		expect(code).toContain("var<uniform> items: array<Item_scs_uniform, 3>;");
 		expect(code).toContain("flag: u32;");
 		expect(code).toContain("flags: array<u32>;");
 		expect(code).not.toContain(": bool");
 		expect(code).not.toContain("values: Item;");
+		expect(code).not.toContain("var<uniform> items: array<Item, 3>;");
 	});
 
 	it("injects binding prelude and obfuscated names into shader code", () => {

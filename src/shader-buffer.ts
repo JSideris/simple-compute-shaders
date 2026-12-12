@@ -222,6 +222,75 @@ function getTypeStride(type: string, fields?: StructField[], uniform: boolean = 
 	return roundUp(getTypeAlignment(type, fields, uniform), getTypeSize(type, fields, uniform));
 }
 
+/** Host-shareable WGSL type for a struct field (`bool` maps to `u32`). */
+function fieldToWgslType(field: StructField, uniform: boolean): string {
+	if (field.dataType === "struct") {
+		if (!field.fields) throw new Error(`Nested struct field "${field.name}" is missing fields`);
+		return getPaddedUniformStructName(field.structName ?? field.name, field.fields, uniform);
+	}
+	if (field.dataType === "bool") return "u32";
+	return field.dataType;
+}
+
+function structNeedsUniformPadding(fields: StructField[]): boolean {
+	return getStructSize(fields, true) !== getStructSize(fields, false);
+}
+
+/**
+ * Uniform buffers cannot rely on address-space auto-padding: WGSL requires the
+ * declared struct/array layout to already satisfy 16-byte stride rules. When the
+ * natural struct size is not a multiple of 16, emit a companion type with `@size`.
+ */
+function getPaddedUniformStructName(structName: string, fields: StructField[], uniform: boolean): string {
+	if (uniform && structNeedsUniformPadding(fields)) {
+		return `${structName}_scs_uniform`;
+	}
+	return structName;
+}
+
+function buildUniformStructPrelude(
+	structName: string,
+	fields: StructField[],
+	emitted: Set<string> = new Set()
+): string {
+	let prelude = "";
+
+	for (const field of fields) {
+		if (field.dataType === "struct" && field.fields) {
+			const nestedName = field.structName ?? `${structName}_${field.name}`;
+			prelude += buildUniformStructPrelude(nestedName, field.fields, emitted);
+		}
+	}
+
+	const typeName = getPaddedUniformStructName(structName, fields, true);
+	if (emitted.has(typeName)) return prelude;
+	emitted.add(typeName);
+
+	if (!structNeedsUniformPadding(fields)) {
+		return prelude;
+	}
+
+	let offset = 0;
+	const lines: string[] = [`struct ${typeName} {`];
+
+	for (const field of fields) {
+		const fieldAlign = getTypeAlignment(field.dataType, field.fields, true);
+		const fieldSize = getTypeSize(field.dataType, field.fields, true);
+		offset = roundUp(fieldAlign, offset);
+		lines.push(`	${field.name}: ${fieldToWgslType(field, true)},`);
+		offset += fieldSize;
+	}
+
+	const targetSize = getStructSize(fields, true);
+	const pad = targetSize - offset;
+	if (pad > 0) {
+		lines.push(`	@size(${pad}) _scs_pad: u32,`);
+	}
+	lines.push(`}`);
+	prelude += `${lines.join("\n")}\n`;
+	return prelude;
+}
+
 export abstract class ShaderBuffer {
 
 	buffer: GPUBuffer | null;
@@ -762,6 +831,39 @@ export abstract class ShaderBuffer {
 			this.buffer.destroy();
 			this.buffer = null; // Clear the reference for GC
 		}
+	}
+
+	/**
+	 * WGSL store type for shader binding injection, including array wrappers and
+	 * uniform-padded companion struct names when required.
+	 */
+	getWgslBindingType(): string {
+		if (this.dataType === "struct") {
+			if (!this.structName || !this.structFields) {
+				throw new Error("Struct buffers require structName and fields");
+			}
+			const typeName = getPaddedUniformStructName(
+				this.structName,
+				this.structFields,
+				this.uniformLayout
+			);
+			if (this.sizeElements > 1) {
+				return `array<${typeName}, ${this.sizeElements}>`;
+			}
+			return typeName;
+		}
+
+		return this.dataType.replace(/\bbool\b/g, "u32");
+	}
+
+	/**
+	 * Extra WGSL declarations (padded uniform structs) to prepend before bindings.
+	 */
+	getWgslPrelude(emitted: Set<string> = new Set()): string {
+		if (this.dataType !== "struct" || !this.uniformLayout || !this.structName || !this.structFields) {
+			return "";
+		}
+		return buildUniformStructPrelude(this.structName, this.structFields, emitted);
 	}
 }
 

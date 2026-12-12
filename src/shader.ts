@@ -366,6 +366,9 @@ export abstract class Shader {
 			}
 		}
 
+		const emittedStructs = new Set<string>();
+		let bindingCode = "";
+
 		if (this.props.bindingLayouts) {
 			for (let bl = 0; bl < this.props.bindingLayouts.length; bl++) {
 				// Just get the first group. All groups should be the same (aside from specific buffers/uniforms).
@@ -377,15 +380,19 @@ export abstract class Shader {
 						let originalName = bg[b].name;
 						let nameToUse = bindingMap[originalName] || originalName;
 
-						// Extract the data type (unchanged from your original code)
-						let dataType: string | undefined = bg[b].binding?.dataType;
-					
-						if (dataType === "struct") {
-							// Instead of using struct as the data type, we use the name of the struct.
-							dataType = bg[b].binding?.structName;
-							if (dataType && bg[b].binding.sizeElements > 1) {
-								dataType = `array<${dataType}, ${bg[b].binding.sizeElements}>`;
-							}
+						const binding = bg[b].binding;
+						if (!binding) {
+							console.warn(`No binding found for ${originalName}.`);
+							continue;
+						}
+
+						extraCode += binding.getWgslPrelude(emittedStructs);
+
+						let dataType: string | undefined;
+						try {
+							dataType = binding.getWgslBindingType();
+						} catch {
+							dataType = binding.dataType;
 						}
 
 						if (!dataType) {
@@ -393,17 +400,16 @@ export abstract class Shader {
 							continue;
 						}
 
-						if (bg[b].binding.dataType !== "struct") dataType = dataType.replace(/\bbool\b/g, "u32");
-
 						let type = bg[b].type;
 						let newBinding = `@group(${bl}) @binding(${b}) ${type == "var" ? "var" : `var<${type == "read-only-storage" ? "storage, read" : type == "storage" ? "storage, read_write" : type == "write-only-texture" ? "storage, read_write" : "uniform"}>`} ${nameToUse}: ${dataType};\r\n`;
 
-						extraCode += newBinding;
+						bindingCode += newBinding;
 						
 					}
 				}
 			}
 		}
+		extraCode += bindingCode;
 		extraCode += `\r\n`;
 
 		return extraCode;
