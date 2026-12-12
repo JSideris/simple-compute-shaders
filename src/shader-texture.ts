@@ -297,6 +297,7 @@ export class ShaderTexture {
 				}
 				if (this.props.canCopySrc) usage |= GPUTextureUsage.COPY_SRC;
 				if (this.props.canCopyDst) usage |= GPUTextureUsage.COPY_DST;
+				if (this.sampleCount > 1) usage |= GPUTextureUsage.RENDER_ATTACHMENT;
 
 				this.texture = Shader.device.createTexture({
 					size: {
@@ -315,6 +316,8 @@ export class ShaderTexture {
 
 			this.view = this.texture.createView({
 				label: this.label,
+				dimension: this.getViewDimension(),
+				...(this._storageInfo ? { mipLevelCount: 1 } : {}),
 			});
 
 			this._unsubscribeDeviceLost = Shader.onDeviceLost(() => {
@@ -428,10 +431,12 @@ export class ShaderTexture {
 			throw new Error("Texture is not writable. Set canCopyDst: true to enable ShaderTexture.write().");
 		}
 
-		const width = options?.width ?? this.width;
-		const height = options?.height ?? this.height;
-		const depthOrArrayLayers = options?.depthOrArrayLayers ?? this.depthOrArrayLayers;
 		const mipLevel = options?.mipLevel ?? 0;
+		const width = options?.width ?? Math.max(1, Math.floor(this.width / 2 ** mipLevel));
+		const height = options?.height ?? Math.max(1, Math.floor(this.height / 2 ** mipLevel));
+		const depthOrArrayLayers = options?.depthOrArrayLayers ?? (this.dimension === "3d"
+			? Math.max(1, Math.floor(this.depthOrArrayLayers / 2 ** mipLevel))
+			: this.depthOrArrayLayers);
 		const x = options?.x ?? 0;
 		const y = options?.y ?? 0;
 		const z = options?.z ?? 0;

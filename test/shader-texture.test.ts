@@ -98,6 +98,20 @@ describe("PER-1844: ShaderTexture", () => {
 			expect(tex.getWgslBindingType()).toBe("texture_2d<f32>");
 		});
 
+		it("creates views matching the WGSL dimension and limits storage views to one mip", () => {
+			new ShaderTexture({ dataType: "texture_cube<f32>", format: "rgba8unorm", width: 8, height: 8, depthOrArrayLayers: 6 });
+			new ShaderTexture({ dataType: "texture_2d_array<f32>", format: "rgba8unorm", width: 8, height: 8 });
+			new ShaderTexture({ dataType: "texture_storage_2d_array<rgba8unorm, write>", width: 8, height: 8, mipLevelCount: 2 });
+			expect(device._textures[0].createView).toHaveBeenCalledWith(expect.objectContaining({ dimension: "cube" }));
+			expect(device._textures[1].createView).toHaveBeenCalledWith(expect.objectContaining({ dimension: "2d-array" }));
+			expect(device._textures[2].createView).toHaveBeenCalledWith(expect.objectContaining({ dimension: "2d-array", mipLevelCount: 1 }));
+		});
+
+		it("includes render attachment usage for multisampled textures", () => {
+			new ShaderTexture({ dataType: "texture_multisampled_2d<f32>", format: "rgba8unorm", width: 8, height: 8, sampleCount: 4 });
+			expect(device._textures[0].usage & GPUTextureUsage.RENDER_ATTACHMENT).toBeTruthy();
+		});
+
 		it("rejects invalid dimensions and missing sampled formats", () => {
 			expect(() => new ShaderTexture({
 				dataType: "texture_storage_2d<rgba8unorm, write>",
@@ -372,6 +386,15 @@ describe("PER-1844: ShaderTexture", () => {
 	});
 
 	describe("write()", () => {
+		it("defaults upload size to the selected mip extent", () => {
+			const tex = new ShaderTexture({ dataType: "texture_storage_3d<rgba8unorm, write>", dimension: "3d", width: 8, height: 8, depthOrArrayLayers: 4, mipLevelCount: 2, canCopyDst: true });
+			tex.write(new Uint8Array(4 * 4 * 2 * 4), { mipLevel: 1 });
+			expect(device.queue.writeTexture.mock.calls[0][3]).toEqual({ width: 4, height: 4, depthOrArrayLayers: 2 });
+			const array = new ShaderTexture({ dataType: "texture_2d_array<f32>", format: "rgba8unorm", width: 8, height: 8, depthOrArrayLayers: 4, mipLevelCount: 2, canCopyDst: true });
+			array.write(new Uint8Array(4 * 4 * 4 * 4), { mipLevel: 1 });
+			expect(device.queue.writeTexture.mock.calls[1][3]).toEqual({ width: 4, height: 4, depthOrArrayLayers: 4 });
+		});
+
 		it("uploads via queue.writeTexture with 256-byte row alignment", () => {
 			const tex = new ShaderTexture({
 				dataType: "texture_storage_2d<rgba8unorm, write>",
