@@ -90,12 +90,12 @@ function buildGpuSamplerDescriptor(props: SamplerProps): GPUSamplerDescriptor {
 }
 
 function validateSamplerProps(props: SamplerProps, bindingType: GPUSamplerBindingType): void {
-	const lodMin = props.lodMinClamp;
-	const lodMax = props.lodMaxClamp;
-	if (lodMin !== undefined && lodMin < 0) {
+	const lodMin = props.lodMinClamp ?? 0;
+	const lodMax = props.lodMaxClamp ?? 32;
+	if (lodMin < 0) {
 		throw new Error(`Sampler lodMinClamp must be >= 0, got ${lodMin}.`);
 	}
-	if (lodMin !== undefined && lodMax !== undefined && lodMin > lodMax) {
+	if (lodMin > lodMax) {
 		throw new Error(
 			`Sampler lodMinClamp (${lodMin}) must be <= lodMaxClamp (${lodMax}).`
 		);

@@ -214,6 +214,11 @@ describe("PER-1845: ShaderSampler", () => {
 			})).toThrow(/lodMinClamp|lodMaxClamp/i);
 		});
 
+		it("rejects an invalid LOD range when either bound is omitted", () => {
+			expect(() => new ShaderSampler({ lodMinClamp: 33 })).toThrow(/lodMinClamp|lodMaxClamp/i);
+			expect(() => new ShaderSampler({ lodMaxClamp: -1 })).toThrow(/lodMinClamp|lodMaxClamp/i);
+		});
+
 		it("rejects maxAnisotropy < 1", () => {
 			expect(() => new ShaderSampler({
 				maxAnisotropy: 0,
