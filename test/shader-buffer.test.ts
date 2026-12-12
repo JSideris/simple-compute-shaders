@@ -323,6 +323,63 @@ describe("ShaderBuffer", () => {
 			expect(buffer.sizeBytes).toBe(48);
 		});
 
+		it("uses 16-byte array stride for uniform struct arrays", () => {
+			const fields = [{ name: "x", dataType: "f32" as const }];
+			const storage = new StorageBuffer({
+				dataType: "struct",
+				structName: "Item",
+				size: 3,
+				fields,
+			});
+			expect(storage.sizeBytes).toBe(12);
+
+			const uniform = new UniformBuffer({
+				dataType: "struct",
+				structName: "Item",
+				size: 3,
+				fields,
+				canCopyDst: true,
+				canCopySrc: true,
+			});
+			expect(uniform.sizeBytes).toBe(48);
+			expect(uniform.sizeBytes / uniform.sizeElements).toBe(16);
+		});
+
+		it("serializes and deserializes uniform struct arrays with 16-byte stride", async () => {
+			const fields = [{ name: "x", dataType: "f32" as const }];
+			const bytes = captureMappedBytes(() => {
+				new UniformBuffer({
+					dataType: "struct",
+					structName: "Item",
+					size: 3,
+					fields,
+					initialValue: [1, 2, 3],
+				});
+			});
+			expect(bytes.byteLength).toBe(48);
+			const layout = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+			expect(layout.getFloat32(0, true)).toBe(1);
+			expect(layout.getFloat32(16, true)).toBe(2);
+			expect(layout.getFloat32(32, true)).toBe(3);
+
+			const buffer = new UniformBuffer({
+				dataType: "struct",
+				structName: "Item",
+				size: 3,
+				fields,
+				canCopySrc: true,
+				canCopyDst: true,
+			});
+			buffer.write(new Float32Array([4, 5, 6]));
+			const written = device.queue.writeBuffer.mock.calls[0][2] as ArrayBuffer;
+			expect(written.byteLength).toBe(48);
+
+			const pending = buffer.read();
+			const staging = device._buffers[device._buffers.length - 1];
+			new Uint8Array(staging._mapped!).set(new Uint8Array(written));
+			await expect(pending).resolves.toEqual(new Float32Array([4, 5, 6]));
+		});
+
 		it("serializes every struct element from initialValue", () => {
 			const bytes = captureMappedBytes(() => {
 				new StorageBuffer({
@@ -523,29 +580,36 @@ describe("ShaderBuffer", () => {
 		});
 
 		it("serializes and deserializes bool fields as u32 0/1", async () => {
+			const fields = [
+				{ name: "a", dataType: "bool" as const },
+				{ name: "b", dataType: "bool" as const },
+			];
 			const bytes = captureMappedBytes(() => {
-				new UniformBuffer({
+				new StorageBuffer({
 					dataType: "struct",
 					structName: "Flags",
-					fields: [
-						{ name: "a", dataType: "bool" },
-						{ name: "b", dataType: "bool" },
-					],
+					fields,
 					initialValue: [1, 0],
 				});
 			});
+			expect(bytes.byteLength).toBe(8);
 			const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 			expect(view.getUint32(0, true)).toBe(1);
 			expect(view.getUint32(4, true)).toBe(0);
+
+			const uniform = new UniformBuffer({
+				dataType: "struct",
+				structName: "Flags",
+				fields,
+			});
+			// Uniform address space rounds struct size up to a multiple of 16.
+			expect(uniform.sizeBytes).toBe(16);
 
 			const buffer = new StorageBuffer({
 				dataType: "struct",
 				structName: "Flags",
 				canCopySrc: true,
-				fields: [
-					{ name: "a", dataType: "bool" },
-					{ name: "b", dataType: "bool" },
-				],
+				fields,
 			});
 			const pending = buffer.read();
 			const staging = device._buffers[device._buffers.length - 1];

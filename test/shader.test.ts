@@ -122,6 +122,7 @@ describe("Shader", () => {
 	it("generates struct array and host-shareable bool binding types", () => {
 		const structs = new StorageBuffer({ dataType: "struct", structName: "Item", size: 2, fields: [{ name: "x", dataType: "f32" }] });
 		const uniformStructs = new UniformBuffer({ dataType: "struct", structName: "Item", size: 3, fields: [{ name: "x", dataType: "f32" }] });
+		expect(uniformStructs.sizeBytes).toBe(48);
 		const flag = new UniformBuffer({ dataType: "bool" });
 		const flags = new StorageBuffer({ dataType: "array<bool>", size: 2 });
 		new ComputeShader({
@@ -137,7 +138,8 @@ describe("Shader", () => {
 		});
 		const code = device.createShaderModule.mock.calls[0][0].code;
 		expect(code).toContain("values: array<Item, 2>;");
-		expect(code).toContain("items: array<Item, 3>;");
+		// Uniform address space lays Item out with align/size 16, so array<Item, 3> is valid.
+		expect(code).toContain("var<uniform> items: array<Item, 3>;");
 		expect(code).toContain("flag: u32;");
 		expect(code).toContain("flags: array<u32>;");
 		expect(code).not.toContain(": bool");

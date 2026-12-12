@@ -126,17 +126,22 @@ function getMatrixColumnStride(rows: number): number {
 	return rows === 2 ? 8 : 16;
 }
 
-function calculateBufferSize(props: { dataType: string, size?: number, fields?: StructField[] }): number {
+function calculateBufferSize(props: {
+	dataType: string,
+	size?: number,
+	fields?: StructField[],
+	uniform?: boolean,
+}): number {
 	if (props.dataType === "struct") {
 		if (!props.fields) throw new Error("Fields must be provided for struct types");
-		return calculateStructSize(props.fields, props.size || 1);
+		return calculateStructSize(props.fields, props.size || 1, props.uniform ?? false);
 	}
 
 	if (props.dataType.startsWith("array")) {
 		const elementType = props.dataType.match(/array<(.+)>/)?.[1];
 		if (!elementType) throw new Error(`Invalid array type: ${props.dataType}`);
 		if (!props.size) throw new Error("Size must be provided for array types");
-		return getTypeStride(elementType) * props.size;
+		return getTypeStride(elementType, undefined, props.uniform ?? false) * props.size;
 	}
 
 	if (props.dataType.startsWith("texture_2d")) {
@@ -147,16 +152,20 @@ function calculateBufferSize(props: { dataType: string, size?: number, fields?: 
 	return getTypeSize(props.dataType);
 }
 
-function calculateStructSize(fields: StructField[], count: number = 1): number {
-	return getStructSize(fields) * count;
+function calculateStructSize(fields: StructField[], count: number = 1, uniform: boolean = false): number {
+	return getStructSize(fields, uniform) * count;
 }
 
-function getStructSize(fields: StructField[]): number {
+/**
+ * WGSL structure size. In the uniform address space, structure alignment is at least 16,
+ * so array-of-struct element strides are multiples of 16 as required by WGSL §14.4.
+ */
+function getStructSize(fields: StructField[], uniform: boolean = false): number {
 	let offset = 0;
 
 	for (const field of fields) {
-		const fieldAlign = getTypeAlignment(field.dataType, field.fields);
-		const fieldSize = getTypeSize(field.dataType, field.fields);
+		const fieldAlign = getTypeAlignment(field.dataType, field.fields, uniform);
+		const fieldSize = getTypeSize(field.dataType, field.fields, uniform);
 
 		offset = roundUp(fieldAlign, offset);
 
@@ -167,14 +176,18 @@ function getStructSize(fields: StructField[]): number {
 		offset += fieldSize;
 	}
 
-	const structAlign = getTypeAlignment("struct", fields);
+	const structAlign = getTypeAlignment("struct", fields, uniform);
 	return roundUp(structAlign, offset);
 }
 
-function getTypeAlignment(type: string, fields?: StructField[]): number {
+function getTypeAlignment(type: string, fields?: StructField[], uniform: boolean = false): number {
 	if (type === "struct") {
-		if (!fields || fields.length === 0) return 1;
-		return Math.max(...fields.map((field) => getTypeAlignment(field.dataType, field.fields)));
+		if (!fields || fields.length === 0) return uniform ? 16 : 1;
+		const memberAlign = Math.max(
+			...fields.map((field) => getTypeAlignment(field.dataType, field.fields, uniform))
+		);
+		// Uniform address space: structure alignment is at least 16.
+		return uniform ? Math.max(16, memberAlign) : memberAlign;
 	}
 	if (type === "bool" || type === "f32" || type === "u32" || type === "i32") return 4;
 	if (type.startsWith("atomic<")) return 4;
@@ -187,10 +200,10 @@ function getTypeAlignment(type: string, fields?: StructField[]): number {
 	return 4;
 }
 
-function getTypeSize(type: string, fields?: StructField[]): number {
+function getTypeSize(type: string, fields?: StructField[], uniform: boolean = false): number {
 	if (type === "struct") {
 		if (!fields) throw new Error("Fields must be provided for nested struct types");
-		return getStructSize(fields);
+		return getStructSize(fields, uniform);
 	}
 	if (type === "bool" || type === "f32" || type === "u32" || type === "i32") return 4;
 	if (type.startsWith("atomic<")) return 4;
@@ -205,8 +218,8 @@ function getTypeSize(type: string, fields?: StructField[]): number {
 }
 
 /** Array / struct-array element stride: roundUp(alignOf(E), sizeOf(E)). */
-function getTypeStride(type: string, fields?: StructField[]): number {
-	return roundUp(getTypeAlignment(type, fields), getTypeSize(type, fields));
+function getTypeStride(type: string, fields?: StructField[], uniform: boolean = false): number {
+	return roundUp(getTypeAlignment(type, fields, uniform), getTypeSize(type, fields, uniform));
 }
 
 export abstract class ShaderBuffer {
@@ -219,6 +232,8 @@ export abstract class ShaderBuffer {
 	props: BufferProps;
 	structFields?: StructField[]; // Store for serialization
 	structName?: string;
+	/** True when this buffer uses WGSL uniform address-space layout rules. */
+	uniformLayout: boolean = false;
 
 	constructor(mainUsage: number, props: BufferProps) {
 
@@ -227,6 +242,7 @@ export abstract class ShaderBuffer {
 		this.props = props;
 
 		let bufferUsage = mainUsage;
+		this.uniformLayout = (mainUsage & GPUBufferUsage.UNIFORM) !== 0;
 
 		this.dataType = props.dataType;
 
@@ -250,6 +266,7 @@ export abstract class ShaderBuffer {
 			dataType: props.dataType,
 			size: this.sizeElements,
 			fields: this.structFields,
+			uniform: this.uniformLayout,
 		});
 
 		this.buffer = Shader.device.createBuffer({
@@ -363,7 +380,7 @@ export abstract class ShaderBuffer {
 		let offset = 0;
 
 		for (const field of fields) {
-			const fieldAlign = getTypeAlignment(field.dataType, field.fields);
+			const fieldAlign = getTypeAlignment(field.dataType, field.fields, this.uniformLayout);
 			offset = roundUp(fieldAlign, offset);
 
 			if (field.offset !== undefined) {
@@ -375,7 +392,7 @@ export abstract class ShaderBuffer {
 			this.writeFieldToBuffer(view, baseOffset + offset, field.dataType, fieldValues, field.fields);
 
 			dataIndex += elementCount;
-			offset += getTypeSize(field.dataType, field.fields);
+			offset += getTypeSize(field.dataType, field.fields, this.uniformLayout);
 		}
 
 		return dataIndex;
@@ -649,7 +666,7 @@ export abstract class ShaderBuffer {
 		let offset = 0;
 
 		for (const field of fields) {
-			const fieldAlign = getTypeAlignment(field.dataType, field.fields);
+			const fieldAlign = getTypeAlignment(field.dataType, field.fields, this.uniformLayout);
 			offset = roundUp(fieldAlign, offset);
 
 			if (field.offset !== undefined) {
@@ -658,7 +675,7 @@ export abstract class ShaderBuffer {
 
 			const values = this.readFieldFromBuffer(view, baseOffset + offset, field.dataType, field.fields);
 			result.push(...values);
-			offset += getTypeSize(field.dataType, field.fields);
+			offset += getTypeSize(field.dataType, field.fields, this.uniformLayout);
 		}
 	}
 
