@@ -8,7 +8,7 @@
 		"module": "esnext",
 		"moduleResolution": "node",
 		"esModuleInterop": true,
-		"types": ["@webgpu/types"],
+		"types": [],
 		"baseUrl": ".",
 		"paths": {
 			"simple-compute-shaders": ["../../dist/esnext/index.d.ts"]

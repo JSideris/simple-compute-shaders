@@ -8,7 +8,7 @@
 		"module": "commonjs",
 		"moduleResolution": "node",
 		"esModuleInterop": true,
-		"types": ["@webgpu/types"],
+		"types": [],
 		"baseUrl": ".",
 		"paths": {
 			"simple-compute-shaders": ["../../dist/cjs/index.d.ts"]
