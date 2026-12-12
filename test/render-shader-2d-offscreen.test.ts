@@ -295,17 +295,20 @@ describe("RenderShader2d offscreen targets (PER-1847)", () => {
 				code: FRAGMENT,
 				target,
 				bindingLayouts: [],
-				sizeBufferStyle: "none",
 				useTimeBuffer: false,
 				useExecutionCountBuffer: false,
 			});
 			const renderView = target.createRenderView({ mipLevel: 2 });
 			const createSpy = vi.spyOn(target, "createRenderView").mockReturnValue(renderView);
+			const widthWrite = vi.spyOn(shader.widthBuffer!, "write");
+			const heightWrite = vi.spyOn(shader.heightBuffer!, "write");
 
 			shader.pass({ mipLevel: 2 });
 
 			expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({ mipLevel: 2 }));
 			expect(device._lastRenderPassDescriptor?.colorAttachments?.[0]?.view).toBe(renderView);
+			expect(widthWrite).toHaveBeenCalledWith(new Float32Array([8]));
+			expect(heightWrite).toHaveBeenCalledWith(new Float32Array([8]));
 		});
 	});
 
@@ -402,6 +405,23 @@ describe("RenderShader2d offscreen targets (PER-1847)", () => {
 				useExecutionCountBuffer: false,
 			});
 			expect(() => shader.pass({ target })).toThrow(/format/i);
+		});
+
+		it("rejects multisampled render targets", () => {
+			const target = new ShaderTexture({
+				dataType: "texture_multisampled_2d<f32>",
+				format: "rgba8unorm",
+				width: 8,
+				height: 8,
+				sampleCount: 4,
+				canRenderAttachment: true,
+			});
+			const shader = new RenderShader2d({
+				code: FRAGMENT,
+				targetFormat: "rgba8unorm",
+				bindingLayouts: [],
+			});
+			expect(() => shader.pass({ target })).toThrow(/sampleCount/i);
 		});
 
 		it("rejects pass with no canvas and no target", () => {

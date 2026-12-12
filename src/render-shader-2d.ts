@@ -360,8 +360,9 @@ export default class RenderShader2d extends Shader{
 			this._assertValidRenderTarget(target);
 		}
 
-		const width = target ? target.width : this.props.canvas!.width;
-		const height = target ? target.height : this.props.canvas!.height;
+		const mipScale = 2 ** (props?.mipLevel ?? 0);
+		const width = target ? Math.max(1, Math.floor(target.width / mipScale)) : this.props.canvas!.width;
+		const height = target ? Math.max(1, Math.floor(target.height / mipScale)) : this.props.canvas!.height;
 
 		{ // Update built-in buffers
 			if(this.widthBuffer && width !== this.lastWidth) {
@@ -450,6 +451,9 @@ export default class RenderShader2d extends Shader{
 		}
 
 		this._assertCompatibleTargetFormat(target);
+		if (target.sampleCount !== 1) {
+			throw new Error("Render target sampleCount must be 1.");
+		}
 
 		if (!Number.isFinite(target.width) || target.width < 1
 			|| !Number.isFinite(target.height) || target.height < 1) {
