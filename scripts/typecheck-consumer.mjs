@@ -1,4 +1,9 @@
 #!/usr/bin/env node
+/**
+ * Type-check a downstream consumer against built dist/ declarations.
+ * Consumer tsconfigs set `"types": []` so WebGPU globals must come from the
+ * package's emitted `/// <reference types="@webgpu/types" />`, not from the fixture.
+ */
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
