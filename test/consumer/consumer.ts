@@ -7,6 +7,7 @@ import {
 	ShaderValidationError,
 	ShaderTexture,
 	ShaderSampler,
+	PingPongTexturePair,
 } from "simple-compute-shaders";
 import type {
 	BaseShaderProps,
@@ -19,6 +20,9 @@ import type {
 	RenderShader2dProps,
 	TextureProps,
 	SamplerProps,
+	PingPongTexturePairProps,
+	TextureBindingRole,
+	ShaderBindingResource,
 	WgslTexture,
 	WgslSampler,
 } from "simple-compute-shaders";
@@ -35,6 +39,9 @@ type _BindingDefIsNotAny = AssertFalse<IsAny<BindingDef>>;
 type _BindingTypeIsNotAny = AssertFalse<IsAny<BindingType>>;
 type _TexturePropsIsNotAny = AssertFalse<IsAny<TextureProps>>;
 type _SamplerPropsIsNotAny = AssertFalse<IsAny<SamplerProps>>;
+type _PingPongTexturePairPropsIsNotAny = AssertFalse<IsAny<PingPongTexturePairProps>>;
+type _TextureBindingRoleIsNotAny = AssertFalse<IsAny<TextureBindingRole>>;
+type _ShaderBindingResourceIsNotAny = AssertFalse<IsAny<ShaderBindingResource>>;
 type _WgslTextureIsNotAny = AssertFalse<IsAny<WgslTexture>>;
 type _WgslSamplerIsNotAny = AssertFalse<IsAny<WgslSampler>>;
 type _MappedShaderLineIsNotAny = AssertFalse<IsAny<MappedShaderLine>>;
@@ -75,6 +82,17 @@ const samplerOk: SamplerProps = {
 	addressModeU: "repeat",
 };
 
+const pingPongOk: PingPongTexturePairProps = {
+	format: "rgba8unorm",
+	width: 4,
+	height: 4,
+	storageAccess: "write",
+	sampledAs: "texture_2d<f32>",
+};
+
+const roleOk: TextureBindingRole = "storage";
+const resourceOk: ShaderBindingResource = null as unknown as ShaderBindingResource;
+
 const bindingOk: BindingDef = {
 	type: "write-only-texture",
 	name: "out_tex",
@@ -87,11 +105,15 @@ void renderOk;
 void bufferOk;
 void textureOk;
 void samplerOk;
+void pingPongOk;
+void roleOk;
+void resourceOk;
 void bindingOk;
 void ShaderCompilationError;
 void ShaderValidationError;
 void ShaderTexture;
 void ShaderSampler;
+void PingPongTexturePair;
 
 // Excess-property checks: if a type were `any`, these directives would be unused (TS2578).
 const baseBad: BaseShaderProps = {
@@ -143,6 +165,15 @@ const samplerBad: SamplerProps = {
 	notARealSamplerProp: true,
 };
 void samplerBad;
+
+const pingPongBad: PingPongTexturePairProps = {
+	format: "rgba8unorm",
+	width: 4,
+	height: 4,
+	// @ts-expect-error PingPongTexturePairProps must reject unknown props (not any)
+	notARealPingPongProp: true,
+};
+void pingPongBad;
 
 const bindingBad: BindingDef = {
 	type: "uniform",

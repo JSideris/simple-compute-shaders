@@ -1,7 +1,7 @@
-import { UniformBuffer } from "./shader-buffer";
-import { ShaderTexture } from "./shader-texture";
+import { UniformBuffer, type ShaderBuffer } from "./shader-buffer";
+import { ShaderTexture, type TextureBindingRole } from "./shader-texture";
 import { ShaderSampler } from "./shader-sampler";
-import type { BaseShaderProps, BindingDef, BindingGroupDef } from "./shader-types";
+import type { BaseShaderProps, BindingDef, BindingGroupDef, BindingType } from "./shader-types";
 import {
 	advanceBuiltinTime,
 	assertShaderModulesCompiled,
@@ -14,12 +14,24 @@ import {
 } from "./shader-helpers";
 import { cloneRecordOfArrays, isValidWebGpuVarName } from "./util";
 
-function isStorageTextureBindingType(type: BindingDef["type"]): boolean {
+export type ShaderBindingResource = ShaderBuffer | ShaderTexture | ShaderSampler;
+
+function isStorageTextureBindingType(type: BindingType): boolean {
 	return (
 		type === "write-only-texture"
 		|| type === "read-only-texture"
 		|| type === "read-write-texture"
 	);
+}
+
+function textureRoleForBindingType(type: BindingType): TextureBindingRole | null {
+	if (isStorageTextureBindingType(type)) return "storage";
+	if (type === "var") return "sampled";
+	return null;
+}
+
+function isBufferBindingType(type: BindingType): boolean {
+	return type === "storage" || type === "read-only-storage" || type === "uniform";
 }
 
 function wgslVarDeclaration(type: BindingDef["type"], name: string, dataType: string): string {
@@ -162,6 +174,9 @@ export abstract class Shader {
 	props: BaseShaderProps;
 	protected _disposed = false;
 	protected _owningDevice!: GPUDevice;
+	/** Cached layouts so {@link setBinding} / {@link swapBindings} can rebuild bind groups. */
+	protected _bindGroupLayouts: GPUBindGroupLayout[] = [];
+	protected _bindingVisibility: number = 0;
 
 	/**
 	 * Resolves when shader module compilation and pipeline validation succeed.
@@ -357,6 +372,8 @@ export abstract class Shader {
 		}
 
 		this._pendingModules = [];
+		this._bindingVisibility = bindingVisibility;
+		this._bindGroupLayouts = [];
 		Shader.device.pushErrorScope("validation");
 
 		let validationError: Promise<GPUError | null>;
@@ -369,60 +386,26 @@ export abstract class Shader {
 					let bg = this.props.bindingLayouts[i][Object.keys(this.props.bindingLayouts[i])[0]];
 					let layout = Shader.device.createBindGroupLayout({
 						label: `${this._shaderLabel}:bind-group-layout-${i}`,
-						entries: bg.map((b, bi) => {
-							if (b.binding instanceof ShaderTexture || b.binding instanceof ShaderSampler) {
-								return b.binding.getBindGroupLayoutEntry(bi, bindingVisibility);
-							}
-							if (isStorageTextureBindingType(b.type)) {
-								throw new Error(
-									`Binding "${b.name}" uses type "${b.type}" but was not given a ShaderTexture.`
-								);
-							}
-							return {
-								binding: bi,
-								visibility: bindingVisibility,
-								buffer: {
-									type: b.type as GPUBufferBindingType,
-								},
-							} as GPUBindGroupLayoutEntry;
-						})
+						entries: bg.map((b, bi) => this._layoutEntryForBinding(b, bi, bindingVisibility)),
 					});
 
 					layouts.push(layout);
 				}
 			}
 
+			this._bindGroupLayouts = layouts;
+
 			{ // 3. Pipeline Configuration
 				this._configurePipeline(code, layouts);
 			}
 
 			{ // 4. Bind groups.
-
 				for(let i = 0; i < this.props.bindingLayouts.length; i++){
 					let bl = this.props.bindingLayouts[i];
 					let groupNames = Object.keys(bl);
 					for(let j = 0; j < groupNames.length; j++){
 						let name = groupNames[j];
-						let spec = bl[name];
-
-						let bindGroup = Shader.device.createBindGroup({
-							label: `${this._shaderLabel}:bind-group-${i}:${name}`,
-							layout: layouts[i],
-							entries: spec.map((s, bi) => {
-								if (s.binding instanceof ShaderTexture || s.binding instanceof ShaderSampler) {
-									return {
-										binding: bi,
-										resource: s.binding.getBindGroupResource(),
-									} as GPUBindGroupEntry;
-								}
-								return {
-									binding: bi,
-									resource: { buffer: s.binding.buffer!, label: name },
-								} as GPUBindGroupEntry;
-							})
-						});
-
-						this._bindGroupsByLayout[i][name] = bindGroup;
+						this._bindGroupsByLayout[i][name] = this._createBindGroup(i, name, bl[name]);
 					}
 				}
 			}
@@ -442,6 +425,262 @@ export abstract class Shader {
 				);
 			}
 		});
+	}
+
+	private _layoutEntryForBinding(
+		b: BindingDef,
+		bindingIndex: number,
+		visibility: number
+	): GPUBindGroupLayoutEntry {
+		if (b.binding instanceof ShaderSampler) {
+			return b.binding.getBindGroupLayoutEntry(bindingIndex, visibility);
+		}
+		if (b.binding instanceof ShaderTexture) {
+			const role = textureRoleForBindingType(b.type) ?? (
+				b.binding.isStorageTexture() ? "storage" : "sampled"
+			);
+			b.binding.assertCompatibleWithRole(role);
+			return b.binding.getBindGroupLayoutEntry(bindingIndex, visibility, role);
+		}
+		if (isStorageTextureBindingType(b.type)) {
+			throw new Error(
+				`Binding "${b.name}" uses type "${b.type}" but was not given a ShaderTexture.`
+			);
+		}
+		return {
+			binding: bindingIndex,
+			visibility,
+			buffer: {
+				type: b.type as GPUBufferBindingType,
+			},
+		};
+	}
+
+	private _bindGroupEntryForBinding(
+		s: BindingDef,
+		bindingIndex: number,
+		groupLabel: string
+	): GPUBindGroupEntry {
+		if (s.binding instanceof ShaderSampler) {
+			return {
+				binding: bindingIndex,
+				resource: s.binding.getBindGroupResource(),
+			};
+		}
+		if (s.binding instanceof ShaderTexture) {
+			const role = textureRoleForBindingType(s.type) ?? (
+				s.binding.isStorageTexture() ? "storage" : "sampled"
+			);
+			s.binding.assertCompatibleWithRole(role);
+			return {
+				binding: bindingIndex,
+				resource: s.binding.getBindGroupResource(role),
+			};
+		}
+		return {
+			binding: bindingIndex,
+			resource: { buffer: s.binding.buffer!, label: groupLabel },
+		};
+	}
+
+	private _createBindGroup(
+		layoutIndex: number,
+		groupName: string,
+		spec: BindingDef[]
+	): GPUBindGroup {
+		const layout = this._bindGroupLayouts[layoutIndex];
+		if (!layout) {
+			throw new Error(`Missing bind-group layout for index ${layoutIndex}.`);
+		}
+		return Shader.device.createBindGroup({
+			label: `${this._shaderLabel}:bind-group-${layoutIndex}:${groupName}`,
+			layout,
+			entries: spec.map((s, bi) => this._bindGroupEntryForBinding(s, bi, groupName)),
+		});
+	}
+
+	private _findBindingsByName(
+		name: string,
+		options?: { layoutIndex?: number; group?: string }
+	): Array<{ layoutIndex: number; groupName: string; bindingIndex: number; def: BindingDef }> {
+		const matches: Array<{
+			layoutIndex: number;
+			groupName: string;
+			bindingIndex: number;
+			def: BindingDef;
+		}> = [];
+
+		for (let layoutIndex = 0; layoutIndex < this.props.bindingLayouts.length; layoutIndex++) {
+			if (options?.layoutIndex !== undefined && options.layoutIndex !== layoutIndex) {
+				continue;
+			}
+			const layout = this.props.bindingLayouts[layoutIndex];
+			for (const groupName of Object.keys(layout)) {
+				if (options?.group !== undefined && options.group !== groupName) {
+					continue;
+				}
+				const defs = layout[groupName];
+				for (let bindingIndex = 0; bindingIndex < defs.length; bindingIndex++) {
+					if (defs[bindingIndex].name === name) {
+						matches.push({
+							layoutIndex,
+							groupName,
+							bindingIndex,
+							def: defs[bindingIndex],
+						});
+					}
+				}
+			}
+		}
+		return matches;
+	}
+
+	private _assertResourceCompatibleWithSlot(
+		slot: BindingDef,
+		resource: ShaderBindingResource
+	): void {
+		if (resource instanceof ShaderTexture) {
+			if (!(slot.binding instanceof ShaderTexture) && !isStorageTextureBindingType(slot.type) && slot.type !== "var") {
+				throw new Error(
+					`Binding "${slot.name}" is not a texture slot; cannot assign a ShaderTexture.`
+				);
+			}
+			if (isBufferBindingType(slot.type)) {
+				throw new Error(
+					`Binding "${slot.name}" expects a buffer resource, got a ShaderTexture.`
+				);
+			}
+			const role = textureRoleForBindingType(slot.type) ?? (
+				slot.binding instanceof ShaderTexture && slot.binding.isStorageTexture()
+					? "storage"
+					: "sampled"
+			);
+			resource.assertCompatibleWithRole(role);
+
+			if (slot.binding instanceof ShaderTexture) {
+				if (resource.baseType !== slot.binding.baseType) {
+					throw new Error(
+						`Incompatible texture baseType for binding "${slot.name}": expected '${slot.binding.baseType}', got '${resource.baseType}'.`
+					);
+				}
+				if (resource.format !== slot.binding.format && role === "storage") {
+					throw new Error(
+						`Incompatible texture format for binding "${slot.name}": expected '${slot.binding.format}', got '${resource.format}'.`
+					);
+				}
+			}
+			return;
+		}
+
+		if (resource instanceof ShaderSampler) {
+			if (!(slot.binding instanceof ShaderSampler)) {
+				throw new Error(
+					`Binding "${slot.name}" is incompatible with ShaderSampler (expected ${slot.binding.constructor.name}).`
+				);
+			}
+			return;
+		}
+
+		// ShaderBuffer
+		if (slot.binding instanceof ShaderTexture || slot.binding instanceof ShaderSampler) {
+			throw new Error(
+				`Binding "${slot.name}" expects a texture/sampler, got an incompatible buffer resource.`
+			);
+		}
+		if (!isBufferBindingType(slot.type) && slot.type !== "var") {
+			throw new Error(
+				`Binding "${slot.name}" is incompatible with buffer resources.`
+			);
+		}
+	}
+
+	/**
+	 * Replace the resource for a named binding and rebuild affected bind groups.
+	 * Does not recreate shader modules or GPU pipelines.
+	 */
+	setBinding(
+		name: string,
+		resource: ShaderBindingResource,
+		options?: { layoutIndex?: number; group?: string }
+	): void {
+		this._throwIfUnusable();
+		const matches = this._findBindingsByName(name, options);
+		if (matches.length === 0) {
+			throw new Error(`Unknown binding name "${name}".`);
+		}
+
+		const rebuilt = new Set<string>();
+		for (const match of matches) {
+			this._assertResourceCompatibleWithSlot(match.def, resource);
+			match.def.binding = resource;
+			const key = `${match.layoutIndex}:${match.groupName}`;
+			if (rebuilt.has(key)) continue;
+			rebuilt.add(key);
+			const spec = this.props.bindingLayouts[match.layoutIndex][match.groupName];
+			this._bindGroupsByLayout[match.layoutIndex][match.groupName] =
+				this._createBindGroup(match.layoutIndex, match.groupName, spec);
+		}
+	}
+
+	/**
+	 * Swap the resources bound to two named bindings (e.g. ping-pong read/write
+	 * slots) and rebuild affected bind groups. Does not recreate pipelines.
+	 */
+	swapBindings(
+		nameA: string,
+		nameB: string,
+		options?: { layoutIndex?: number; group?: string }
+	): void {
+		this._throwIfUnusable();
+		const matchesA = this._findBindingsByName(nameA, options);
+		const matchesB = this._findBindingsByName(nameB, options);
+		if (matchesA.length === 0) {
+			throw new Error(`Unknown binding name "${nameA}".`);
+		}
+		if (matchesB.length === 0) {
+			throw new Error(`Unknown binding name "${nameB}".`);
+		}
+
+		// Pair matches that share the same layout+group so each group's slots swap locally.
+		type Pair = {
+			layoutIndex: number;
+			groupName: string;
+			a: (typeof matchesA)[number];
+			b: (typeof matchesB)[number];
+		};
+		const pairs: Pair[] = [];
+		for (const a of matchesA) {
+			const b = matchesB.find(
+				(candidate) =>
+					candidate.layoutIndex === a.layoutIndex
+					&& candidate.groupName === a.groupName
+			);
+			if (b) {
+				pairs.push({ layoutIndex: a.layoutIndex, groupName: a.groupName, a, b });
+			}
+		}
+		if (pairs.length === 0) {
+			throw new Error(
+				`Bindings "${nameA}" and "${nameB}" do not appear together in the same bind group.`
+			);
+		}
+
+		const rebuilt = new Set<string>();
+		for (const pair of pairs) {
+			const resourceA = pair.a.def.binding;
+			const resourceB = pair.b.def.binding;
+			this._assertResourceCompatibleWithSlot(pair.a.def, resourceB);
+			this._assertResourceCompatibleWithSlot(pair.b.def, resourceA);
+			pair.a.def.binding = resourceB;
+			pair.b.def.binding = resourceA;
+
+			const key = `${pair.layoutIndex}:${pair.groupName}`;
+			if (rebuilt.has(key)) continue;
+			rebuilt.add(key);
+			const spec = this.props.bindingLayouts[pair.layoutIndex][pair.groupName];
+			this._bindGroupsByLayout[pair.layoutIndex][pair.groupName] =
+				this._createBindGroup(pair.layoutIndex, pair.groupName, spec);
+		}
 	}
 
 	private _initialize(): string{
@@ -488,9 +727,23 @@ export abstract class Shader {
 
 						extraCode += binding.getWgslPrelude(emittedStructs);
 
+						let type = bg[b].type;
+						if (isStorageTextureBindingType(type) && !(binding instanceof ShaderTexture)) {
+							throw new Error(
+								`Binding "${originalName}" uses type "${type}" but was not given a ShaderTexture.`
+							);
+						}
+
 						let dataType: string | undefined;
 						try {
-							dataType = binding.getWgslBindingType();
+							if (binding instanceof ShaderTexture) {
+								const role = textureRoleForBindingType(type) ?? (
+									binding.isStorageTexture() ? "storage" : "sampled"
+								);
+								dataType = binding.getWgslBindingType(role);
+							} else {
+								dataType = binding.getWgslBindingType();
+							}
 						} catch {
 							dataType = binding.dataType;
 						}
@@ -500,12 +753,6 @@ export abstract class Shader {
 							continue;
 						}
 
-						let type = bg[b].type;
-						if (isStorageTextureBindingType(type) && !(binding instanceof ShaderTexture)) {
-							throw new Error(
-								`Binding "${originalName}" uses type "${type}" but was not given a ShaderTexture.`
-							);
-						}
 						// Texture and sampler resources always use bare `var`
 						// (access / sampler kind lives in the WGSL type).
 						const declarationType =
@@ -547,6 +794,7 @@ export abstract class Shader {
 		this.executionCountBuffer = undefined;
 
 		this._bindGroupsByLayout = [];
+		this._bindGroupLayouts = [];
 		this._lastBindGroup = "";
 		this.pipeline = undefined;
 		this._pendingModules = [];

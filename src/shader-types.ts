@@ -1,6 +1,7 @@
 import type { ShaderBuffer } from "./shader-buffer";
-import type { ShaderTexture } from "./shader-texture";
+import type { ShaderTexture, TextureBindingRole } from "./shader-texture";
 import type { ShaderSampler } from "./shader-sampler";
+import type { PingPongTexturePairProps } from "./ping-pong-texture-pair";
 
 export type BindingType =
 	| "storage"
@@ -17,6 +18,8 @@ export type BindingDef = {
 	/** Buffer, texture, or sampler resource supplied to the bind group. */
 	binding: ShaderBuffer | ShaderTexture | ShaderSampler;
 };
+
+export type { TextureBindingRole, PingPongTexturePairProps };
 
 export type BindingGroupDef = Record<string, BindingDef[]>;
 

@@ -3,6 +3,8 @@ import type { WgslStorageFormat, WgslTexture } from "./shader-buffer";
 
 export type StorageTextureAccess = "read" | "write" | "read_write";
 export type GpuStorageTextureAccess = "read-only" | "write-only" | "read-write";
+/** Bind-group slot role used when selecting layout entries / texture views. */
+export type TextureBindingRole = "sampled" | "storage";
 
 /**
  * Props for creating a {@link ShaderTexture}. Prefer this over putting texture
@@ -35,6 +37,18 @@ export type TextureProps = {
 	 * create a view but will not create or destroy the underlying texture.
 	 */
 	gpuTexture?: GPUTexture;
+	/**
+	 * Enable dual usage on a sampled-primary texture by also adding
+	 * `STORAGE_BINDING`. Required for ping-pong slots that alternate between
+	 * `texture_2d` and `texture_storage_2d`.
+	 */
+	storageAccess?: StorageTextureAccess;
+	/**
+	 * Enable dual usage on a storage-primary texture by also adding
+	 * `TEXTURE_BINDING` and providing the sampled WGSL type used when bound
+	 * as a sampled slot (typically `texture_2d<f32>`).
+	 */
+	sampledAs?: WgslTexture;
 };
 
 const STORAGE_FORMAT_BYTES: Record<WgslStorageFormat, number> = {
@@ -207,10 +221,17 @@ function packTextureData(
 
 /**
  * GPUTexture-backed resource for sampled and storage texture bindings.
+ * Dual-usage textures (`storageAccess` / `sampledAs`) expose both a sampled
+ * view and a 1-mip storage view for ping-pong bind-group swapping.
  */
 export class ShaderTexture {
 	texture: GPUTexture | null = null;
+	/** Canonical view: storage view for storage-primary, sampled otherwise. */
 	view: GPUTextureView | null = null;
+	/** Sampled (`texture_*`) view. Same as {@link view} for sampled-only textures. */
+	sampledView: GPUTextureView | null = null;
+	/** Storage (`texture_storage_*`) 1-mip view. Null for sampled-only textures. */
+	storageView: GPUTextureView | null = null;
 	dataType: string;
 	/** Host-side numeric kind, used for binding-layout compatibility checks. */
 	baseType: "float" | "int" | "uint" | "mixed" = "float";
@@ -230,6 +251,10 @@ export class ShaderTexture {
 	private _unsubscribeDeviceLost: (() => void) | null = null;
 	private _storageInfo: ReturnType<typeof parseStorageTextureType>;
 	private _sampledInfo: ReturnType<typeof parseSampledTextureType>;
+	private _dualUsage = false;
+	private _sampledDataType: string | null = null;
+	private _storageDataType: string | null = null;
+	private _usageFlags = 0;
 
 	constructor(props: TextureProps) {
 		if (!Shader.isInitialized) {
@@ -266,11 +291,35 @@ export class ShaderTexture {
 			throw new Error(`Unsupported texture dataType: ${this.dataType}`);
 		}
 
+		if (this._storageInfo && this.props.storageAccess) {
+			throw new Error(
+				"storageAccess is only valid on sampled-primary textures. Storage access already comes from dataType."
+			);
+		}
+		if (this._sampledInfo && this.props.sampledAs) {
+			throw new Error(
+				"sampledAs is only valid on storage-primary textures. Sampled type already comes from dataType."
+			);
+		}
+		if (this.props.storageAccess && this.props.sampledAs) {
+			throw new Error("Specify only one of storageAccess or sampledAs for dual-usage textures.");
+		}
+
 		if (this._storageInfo) {
 			this.format = (this.props.format ?? this._storageInfo.format) as GPUTextureFormat;
 			if (this.format.includes("sint")) this.baseType = "int";
 			else if (this.format.includes("uint")) this.baseType = "uint";
 			else this.baseType = "float";
+			this._storageDataType = this.dataType;
+			if (this.props.sampledAs) {
+				const sampled = parseSampledTextureType(this.props.sampledAs);
+				if (!sampled) {
+					throw new Error(`Unsupported sampledAs texture type: ${this.props.sampledAs}`);
+				}
+				this._sampledInfo = sampled;
+				this._sampledDataType = this.props.sampledAs;
+				this._dualUsage = true;
+			}
 		} else {
 			if (!this.props.format) {
 				throw new Error(
@@ -282,18 +331,45 @@ export class ShaderTexture {
 			if (component === "i32") this.baseType = "int";
 			else if (component === "u32") this.baseType = "uint";
 			else this.baseType = "float";
+			this._sampledDataType = this.dataType;
+			if (this.props.storageAccess) {
+				const viewDimension = this._sampledInfo?.viewDimension ?? "2d";
+				const storageDim =
+					viewDimension === "2d-array" ? "2d_array"
+						: viewDimension === "3d" ? "3d"
+							: viewDimension === "1d" ? "1d"
+								: "2d";
+				if (viewDimension === "cube" || viewDimension === "cube-array") {
+					throw new Error(
+						`Cannot enable storageAccess on cube textures (view dimension "${viewDimension}").`
+					);
+				}
+				this._storageInfo = {
+					viewDimension: storageDim === "2d_array" ? "2d-array" : storageDim as GPUTextureViewDimension,
+					format: this.format as WgslStorageFormat,
+					access: this.props.storageAccess,
+				};
+				this._storageDataType =
+					`texture_storage_${storageDim}<${this.format}, ${this.props.storageAccess}>`;
+				this._dualUsage = true;
+			}
 		}
 
 		try {
 			if (this.props.gpuTexture) {
 				this._ownsTexture = false;
 				this.texture = this.props.gpuTexture;
+				this._usageFlags = (this.texture as GPUTexture).usage ?? 0;
 			} else {
 				let usage = 0;
 				if (this._storageInfo) {
 					usage |= GPUTextureUsage.STORAGE_BINDING;
-				} else {
+				}
+				if (this._sampledInfo || this._dualUsage || (!this._storageInfo && this.dataType === "texture_external")) {
 					usage |= GPUTextureUsage.TEXTURE_BINDING;
+				}
+				if (this._dualUsage) {
+					usage |= GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING;
 				}
 				// WebGPU requires RENDER_ATTACHMENT for multisampled textures.
 				if (this.sampleCount > 1 || this._sampledInfo?.multisampled) {
@@ -301,6 +377,7 @@ export class ShaderTexture {
 				}
 				if (this.props.canCopySrc) usage |= GPUTextureUsage.COPY_SRC;
 				if (this.props.canCopyDst) usage |= GPUTextureUsage.COPY_DST;
+				this._usageFlags = usage;
 
 				this.texture = Shader.device.createTexture({
 					size: {
@@ -317,16 +394,7 @@ export class ShaderTexture {
 				});
 			}
 
-			const viewDesc: GPUTextureViewDescriptor = {
-				label: this.label,
-				dimension: this.getViewDimension(),
-			};
-			// Storage texture bindings must use a view with exactly one mip level.
-			if (this._storageInfo) {
-				viewDesc.baseMipLevel = 0;
-				viewDesc.mipLevelCount = 1;
-			}
-			this.view = this.texture.createView(viewDesc);
+			this._createViews();
 
 			this._unsubscribeDeviceLost = Shader.onDeviceLost(() => {
 				this._deviceLost = true;
@@ -341,26 +409,65 @@ export class ShaderTexture {
 			}
 			this.texture = null;
 			this.view = null;
+			this.sampledView = null;
+			this.storageView = null;
 			throw error;
 		}
 	}
 
-	/** True when this resource is a storage texture (`texture_storage_*`). */
+	private _createViews(): void {
+		const sampledDimension = this._sampledInfo?.viewDimension
+			?? this._storageInfo?.viewDimension
+			?? "2d";
+		const storageDimension = this._storageInfo?.viewDimension ?? sampledDimension;
+
+		if (this.supportsSampledBinding()) {
+			this.sampledView = this.texture!.createView({
+				label: this.label ? `${this.label}:sampled` : undefined,
+				dimension: sampledDimension,
+			});
+		}
+		if (this.supportsStorageBinding()) {
+			this.storageView = this.texture!.createView({
+				label: this.label ? `${this.label}:storage` : undefined,
+				dimension: storageDimension,
+				baseMipLevel: 0,
+				mipLevelCount: 1,
+			});
+		}
+
+		// Canonical `view` keeps prior single-role behavior.
+		this.view = this._storageInfo && !this._dualUsage
+			? this.storageView
+			: (this.sampledView ?? this.storageView);
+	}
+
+	/** True when this resource's primary dataType is a storage texture. */
 	isStorageTexture(): boolean {
+		return parseStorageTextureType(this.dataType) !== null;
+	}
+
+	/** True when this texture can be bound as a sampled (`texture_*`) slot. */
+	supportsSampledBinding(): boolean {
+		return this._sampledInfo !== null || this.dataType === "texture_external" || this._dualUsage && !!this._sampledDataType;
+	}
+
+	/** True when this texture can be bound as a storage (`texture_storage_*`) slot. */
+	supportsStorageBinding(): boolean {
 		return this._storageInfo !== null;
 	}
 
-	/** WebGPU storage-texture access mode, or null for sampled textures. */
+	/** WebGPU storage-texture access mode, or null when storage binding is unavailable. */
 	getStorageAccess(): GpuStorageTextureAccess | null {
 		return this._storageInfo ? storageAccessToGpu(this._storageInfo.access) : null;
 	}
 
-	/** Sample type for bind-group layout entries (sampled textures only). */
+	/** Sample type for bind-group layout entries (sampled role). */
 	getSampleType(): GPUTextureSampleType {
-		if (this._storageInfo) {
+		if (!this.supportsSampledBinding()) {
 			throw new Error("Storage textures do not have a sample type.");
 		}
-		if (this.dataType === "texture_external") {
+		if (this.dataType === "texture_external" || this._sampledDataType === "texture_external") {
 			return "float";
 		}
 		const component = this._sampledInfo?.component ?? "f32";
@@ -368,37 +475,71 @@ export class ShaderTexture {
 	}
 
 	/** View dimension for bind-group layout entries. */
-	getViewDimension(): GPUTextureViewDimension {
-		if (this._storageInfo) return this._storageInfo.viewDimension;
+	getViewDimension(role?: TextureBindingRole): GPUTextureViewDimension {
+		if (role === "storage") {
+			return this._storageInfo?.viewDimension ?? "2d";
+		}
+		if (role === "sampled") {
+			return this._sampledInfo?.viewDimension ?? this._storageInfo?.viewDimension ?? "2d";
+		}
+		if (this._storageInfo && !this._dualUsage) return this._storageInfo.viewDimension;
 		if (this._sampledInfo) return this._sampledInfo.viewDimension;
+		if (this._storageInfo) return this._storageInfo.viewDimension;
 		return "2d";
 	}
 
-	/** GPUBindingResource for bind-group entries (`GPUTextureView`). */
-	getBindGroupResource(): GPUBindingResource {
+	/**
+	 * GPUBindingResource for bind-group entries (`GPUTextureView`).
+	 * When `role` is omitted, returns the canonical {@link view}.
+	 */
+	getBindGroupResource(role?: TextureBindingRole): GPUBindingResource {
 		this._assertUsable();
+		if (role === "sampled") {
+			if (!this.sampledView) {
+				throw new Error("Texture does not support sampled binding (missing TEXTURE_BINDING).");
+			}
+			return this.sampledView;
+		}
+		if (role === "storage") {
+			if (!this.storageView) {
+				throw new Error("Texture does not support storage binding (missing STORAGE_BINDING).");
+			}
+			return this.storageView;
+		}
 		return this.view!;
 	}
 
 	/**
 	 * Build a bind-group layout entry for this texture.
-	 * Storage textures use `storageTexture`; sampled textures use `texture`.
+	 * Pass `role` (or rely on primary kind) so dual-usage textures can appear
+	 * as either `texture` or `storageTexture` depending on the binding slot.
 	 */
-	getBindGroupLayoutEntry(binding: number, visibility: number): GPUBindGroupLayoutEntry {
-		if (this.isStorageTexture()) {
+	getBindGroupLayoutEntry(
+		binding: number,
+		visibility: number,
+		role?: TextureBindingRole
+	): GPUBindGroupLayoutEntry {
+		const resolved = role ?? (this.isStorageTexture() && !this._dualUsage ? "storage" : "sampled");
+		if (resolved === "storage") {
+			if (!this.supportsStorageBinding()) {
+				throw new Error("Texture does not support storage binding (missing STORAGE_BINDING).");
+			}
 			return {
 				binding,
 				visibility,
 				storageTexture: {
 					access: this.getStorageAccess()!,
 					format: this.format,
-					viewDimension: this.getViewDimension(),
+					viewDimension: this.getViewDimension("storage"),
 				},
 			};
 		}
+		if (!this.supportsSampledBinding()) {
+			throw new Error("Texture does not support sampled binding (missing TEXTURE_BINDING).");
+		}
 		const texture: GPUTextureBindingLayout = {
 			sampleType: this.getSampleType(),
-			viewDimension: this.getViewDimension(),
+			viewDimension: this.getViewDimension("sampled"),
 		};
 		if (this._sampledInfo?.multisampled) {
 			texture.multisampled = true;
@@ -410,8 +551,50 @@ export class ShaderTexture {
 		};
 	}
 
-	getWgslBindingType(): string {
+	/**
+	 * WGSL type for this texture. When `role` is provided on a dual-usage
+	 * texture, returns the type appropriate for that bind-group slot.
+	 */
+	getWgslBindingType(role?: TextureBindingRole): string {
+		if (role === "storage") {
+			if (!this._storageDataType) {
+				throw new Error("Texture does not support storage binding WGSL type.");
+			}
+			return this._storageDataType;
+		}
+		if (role === "sampled") {
+			if (!this._sampledDataType) {
+				throw new Error("Texture does not support sampled binding WGSL type.");
+			}
+			return this._sampledDataType;
+		}
 		return this.dataType;
+	}
+
+	/** GPUTextureUsage flags used when this wrapper created the texture (0 for caller-owned). */
+	getUsageFlags(): number {
+		if (this.props.gpuTexture && this.texture) {
+			return (this.texture as GPUTexture).usage ?? this._usageFlags;
+		}
+		return this._usageFlags;
+	}
+
+	/** Assert this texture can fill a sampled or storage bind-group slot. */
+	assertCompatibleWithRole(role: TextureBindingRole): void {
+		this._assertUsable();
+		if (role === "sampled") {
+			if (!this.supportsSampledBinding()) {
+				throw new Error(
+					`Texture "${this.label ?? this.dataType}" cannot be bound as sampled: missing TEXTURE_BINDING usage.`
+				);
+			}
+			return;
+		}
+		if (!this.supportsStorageBinding()) {
+			throw new Error(
+				`Texture "${this.label ?? this.dataType}" cannot be bound as storage: missing STORAGE_BINDING usage.`
+			);
+		}
 	}
 
 	getWgslPrelude(_emitted: Set<string> = new Set()): string {
@@ -523,6 +706,8 @@ export class ShaderTexture {
 		}
 		this.texture = null;
 		this.view = null;
+		this.sampledView = null;
+		this.storageView = null;
 	}
 
 	/** Alias for {@link ShaderTexture.dispose}. */
