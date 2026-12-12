@@ -27,7 +27,7 @@ const out = await buf.read();
 
 ### Exported classes and helpers
 - **Shader** — `initialize`, `getDevice`, `onDeviceLost`, `isInitialized`; instance `ready`, `setBinding`, `swapBindings`, `dispose`/`destroy`, `executionCount`, `time`
-- **ComputeShader** — `workgroupCount`, `workgroupSize`, `entryPoint`, `defines`, `constants`; `dispatch`, `dispatchFor`, `encodePass`, `encodePassFor`, `calcWorkgroups`
+- **ComputeShader** — `workgroupCount` (workgroups, not pixels), `workgroupSize` (bare `N` → `[N,N,N]`; use `[64,1,1]` to match `@workgroup_size(64)`), `entryPoint`, `defines`, `constants`; `dispatch`, `dispatchFor`, `encodePass`, `encodePassFor`, `calcWorkgroups`
 - **RenderShader2d** — `canvas` / `target` / `targetFormat`, `blend`, `writeMask`, `vertexEntryPoint`, `fragmentEntryPoint`, `sizeBufferStyle`; `pass`, `encodePass`, `setTarget`
 - **ShaderBuffer** (+ Storage/Uniform/Indirect) — `write` (sync), `writeEncoded`, `read(offset, length)` (async, elements), struct arrays via `dataType: "struct"` + `structName`/`fields`
 - **ShaderTexture** — dual-usage (`storageAccess` / `sampledAs`), mip-aware `write`, `createRenderView`, `canRenderAttachment`

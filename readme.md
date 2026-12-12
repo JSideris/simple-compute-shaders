@@ -155,7 +155,7 @@ const tex = new ShaderTexture({
   storageAccess: "write",    // dual-usage: also STORAGE_BINDING
 });
 
-tex.write(bytes, { mipLevel?: number, ... });
+tex.write(bytes, { mipLevel: 0 });
 const view = tex.createRenderView({ mipLevel: 0 });
 tex.dispose();
 ```
@@ -177,15 +177,20 @@ const sampler = new ShaderSampler({
 ## PingPongTexturePair
 
 ```typescript
+import { ComputeShader, PingPongTexturePair, dispatchSize } from "simple-compute-shaders";
+
 const pair = new PingPongTexturePair({
   format: "rgba8unorm",
   width,
   height,
 });
 
+// Match WGSL `@workgroup_size(8, 8)`. workgroupCount is workgroups, not pixels:
+// ceil(width/8) × ceil(height/8), same pattern as Game of Life (1024 / 16 → 64).
 const shader = new ComputeShader({
   code,
-  workgroupCount: [width, height],
+  workgroupSize: [8, 8],
+  workgroupCount: dispatchSize([width, height], [8, 8]),
   bindingLayouts: [{
     default: [
       { type: "var", name: "src", binding: pair.read },
@@ -196,6 +201,7 @@ const shader = new ComputeShader({
 
 for (let i = 0; i < steps; i++) {
   shader.dispatch();
+  // Or: shader.dispatchFor(width, height);
   pair.swapAndBind(shader, "src", "dst");
 }
 ```
@@ -206,7 +212,9 @@ for (let i = 0; i < steps; i++) {
 const shader = new ComputeShader({
   code: wgsl,                          // @compute fn (default name "main")
   workgroupCount: [32, 1],             // or [x, y, z]
-  workgroupSize: 64,                   // for dispatchFor / calcWorkgroups; match @workgroup_size
+  // Tuple form matches `@workgroup_size(64)` → [64, 1, 1].
+  // A bare number N means [N, N, N] (every axis), not 1D.
+  workgroupSize: [64, 1, 1],           // for dispatchFor / calcWorkgroups
   entryPoint: "main",                  // optional override
   defines: { WIDTH: 1024 },            // prelude const WIDTH = 1024;
   constants: { /* pipeline overrides */ },
@@ -258,7 +266,7 @@ const compute = new ComputeShader({
     }
   `,
   workgroupCount: [32, 1],
-  workgroupSize: 64,
+  workgroupSize: [64, 1, 1], // matches `@workgroup_size(64)`
   bindingLayouts: [{
     default: [{ binding: dataBuffer, name: "data", type: "storage" }],
   }],
@@ -274,11 +282,10 @@ const out = await dataBuffer.read();
 ## RenderShader2d
 
 ```typescript
+// Onscreen (canvas presentation format is used automatically):
 const render = new RenderShader2d({
   code: fragmentWgsl,              // @fragment fn (default "main")
-  canvas,                          // and/or target / targetFormat for offscreen
-  target: offscreenTex,            // optional default ShaderTexture target
-  targetFormat: "rgba8unorm",
+  canvas,
   blend: "alpha",                  // "none" | "alpha" | "additive" | "multiply" | "premultiplied-alpha" | GPUBlendState
   writeMask: undefined,
   vertexEntryPoint: "main",
@@ -287,6 +294,15 @@ const render = new RenderShader2d({
   // floats -> canvas_width, canvas_height; vector -> canvas_size
   bindingLayouts: [/* ... */],
 });
+
+// Offscreen-only (omit canvas). Format comes from target, or set targetFormat alone:
+const offscreen = new RenderShader2d({
+  code: fragmentWgsl,
+  target: offscreenTex,            // must use canRenderAttachment: true
+  // targetFormat: "rgba8unorm",   // use instead of target when passing per-pass targets
+  bindingLayouts: [/* ... */],
+});
+// If both canvas and target/targetFormat are set, targetFormat must equal Shader.presentationFormat.
 
 render.pass();
 render.pass({

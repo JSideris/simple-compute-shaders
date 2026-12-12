@@ -30,7 +30,8 @@ const buffer = new StorageBuffer({
 const shader = new ComputeShader({
   code: wgslCode,                 // do not declare bindings
   workgroupCount: [16, 1],
-  workgroupSize: 64,              // for dispatchFor / calcWorkgroups
+  // Match `@workgroup_size(64)` with a tuple. Bare `64` means [64, 64, 64].
+  workgroupSize: [64, 1, 1],
   entryPoint: "main",             // optional
   defines: { N: 1024 },
   bindingLayouts: [{
@@ -57,7 +58,7 @@ const result = await buffer.read(); // async; offset/length in elements
 new ComputeShader({
   code: string | string[],
   workgroupCount: [x, y] | [x, y, z],
-  workgroupSize?: number | [x, y] | [x, y, z],
+  workgroupSize?: number | [x, y] | [x, y, z], // bare N → [N,N,N]; prefer [64,1,1] for 1D
   entryPoint?: string,            // default "main"
   bindingLayouts: BindingGroupDef[],
   defines?: Record<string, number | boolean | string>,
