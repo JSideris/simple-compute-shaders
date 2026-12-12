@@ -28,6 +28,21 @@ describe("isValidWebGpuVarName", () => {
 		expect(isValidWebGpuVarName("uniform")).toBe(false);
 		expect(isValidWebGpuVarName("f32")).toBe(false);
 		expect(isValidWebGpuVarName("array")).toBe(false);
+		expect(isValidWebGpuVarName("override")).toBe(false);
+		expect(isValidWebGpuVarName("alias")).toBe(false);
+		expect(isValidWebGpuVarName("loop")).toBe(false);
+		expect(isValidWebGpuVarName("switch")).toBe(false);
+		expect(isValidWebGpuVarName("discard")).toBe(false);
+		expect(isValidWebGpuVarName("diagnostic")).toBe(false);
+		expect(isValidWebGpuVarName("requires")).toBe(false);
+		expect(isValidWebGpuVarName("const")).toBe(false);
+		expect(isValidWebGpuVarName("struct")).toBe(false);
+		expect(isValidWebGpuVarName("const_assert")).toBe(false);
+		// Spec reserved words (not keywords) must also be rejected.
+		expect(isValidWebGpuVarName("NULL")).toBe(false);
+		expect(isValidWebGpuVarName("co_await")).toBe(false);
+		expect(isValidWebGpuVarName("writeonly")).toBe(false);
+		expect(isValidWebGpuVarName("yield")).toBe(false);
 	});
 });
 
