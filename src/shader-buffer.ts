@@ -90,7 +90,7 @@ export type BufferProps = {
 	initialValue?: ArrayLike<number>,
 } & (
 	{
-		dataType: WgslPrimative | WgslVec | WgslMatrix | WgslAtomic | WgslSampler;
+		dataType: WgslPrimative | WgslVec | WgslMatrix | WgslAtomic;
 
 	} | {
 		dataType: WgslArray;

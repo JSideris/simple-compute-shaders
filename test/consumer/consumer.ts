@@ -6,6 +6,7 @@ import {
 	ShaderCompilationError,
 	ShaderValidationError,
 	ShaderTexture,
+	ShaderSampler,
 } from "simple-compute-shaders";
 import type {
 	BaseShaderProps,
@@ -17,7 +18,9 @@ import type {
 	MappedShaderLine,
 	RenderShader2dProps,
 	TextureProps,
+	SamplerProps,
 	WgslTexture,
+	WgslSampler,
 } from "simple-compute-shaders";
 
 type IsAny<T> = 0 extends 1 & T ? true : false;
@@ -31,7 +34,9 @@ type _BufferPropsIsNotAny = AssertFalse<IsAny<BufferProps>>;
 type _BindingDefIsNotAny = AssertFalse<IsAny<BindingDef>>;
 type _BindingTypeIsNotAny = AssertFalse<IsAny<BindingType>>;
 type _TexturePropsIsNotAny = AssertFalse<IsAny<TextureProps>>;
+type _SamplerPropsIsNotAny = AssertFalse<IsAny<SamplerProps>>;
 type _WgslTextureIsNotAny = AssertFalse<IsAny<WgslTexture>>;
+type _WgslSamplerIsNotAny = AssertFalse<IsAny<WgslSampler>>;
 type _MappedShaderLineIsNotAny = AssertFalse<IsAny<MappedShaderLine>>;
 type _CompilationMessageLikeIsNotAny = AssertFalse<IsAny<CompilationMessageLike>>;
 
@@ -64,6 +69,12 @@ const textureOk: TextureProps = {
 	height: 4,
 };
 
+const samplerOk: SamplerProps = {
+	magFilter: "linear",
+	minFilter: "linear",
+	addressModeU: "repeat",
+};
+
 const bindingOk: BindingDef = {
 	type: "write-only-texture",
 	name: "out_tex",
@@ -75,10 +86,12 @@ void computeOk;
 void renderOk;
 void bufferOk;
 void textureOk;
+void samplerOk;
 void bindingOk;
 void ShaderCompilationError;
 void ShaderValidationError;
 void ShaderTexture;
+void ShaderSampler;
 
 // Excess-property checks: if a type were `any`, these directives would be unused (TS2578).
 const baseBad: BaseShaderProps = {
@@ -123,6 +136,13 @@ const textureBad: TextureProps = {
 	notARealTextureProp: true,
 };
 void textureBad;
+
+const samplerBad: SamplerProps = {
+	magFilter: "linear",
+	// @ts-expect-error SamplerProps must reject unknown props (not any)
+	notARealSamplerProp: true,
+};
+void samplerBad;
 
 const bindingBad: BindingDef = {
 	type: "uniform",

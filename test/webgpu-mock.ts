@@ -27,9 +27,16 @@ type MockTexture = {
 	_view: { __type: string; label?: string };
 };
 
+type MockSampler = {
+	__type: "Sampler";
+	descriptor: GPUSamplerDescriptor;
+	label?: string;
+};
+
 export type MockDevice = {
 	createBuffer: ReturnType<typeof vi.fn>;
 	createTexture: ReturnType<typeof vi.fn>;
+	createSampler: ReturnType<typeof vi.fn>;
 	createBindGroupLayout: ReturnType<typeof vi.fn>;
 	createBindGroup: ReturnType<typeof vi.fn>;
 	createShaderModule: ReturnType<typeof vi.fn>;
@@ -47,6 +54,7 @@ export type MockDevice = {
 	lost: Promise<GPUDeviceLostInfo>;
 	_buffers: MockBuffer[];
 	_textures: MockTexture[];
+	_samplers: MockSampler[];
 	_lastComputePass: {
 		setPipeline: ReturnType<typeof vi.fn>;
 		setBindGroup: ReturnType<typeof vi.fn>;
@@ -90,12 +98,14 @@ function installGpuConstants(): void {
 export function createMockDevice(): MockDevice {
 	const buffers: MockBuffer[] = [];
 	const textures: MockTexture[] = [];
+	const samplers: MockSampler[] = [];
 	let lastComputePass: MockDevice["_lastComputePass"] = null;
 	let lastRenderPass: MockDevice["_lastRenderPass"] = null;
 
 	const device: MockDevice = {
 		_buffers: buffers,
 		_textures: textures,
+		_samplers: samplers,
 		_lastComputePass: null,
 		_lastRenderPass: null,
 		createBuffer: vi.fn(({ size, usage, mappedAtCreation, label }: {
@@ -161,6 +171,15 @@ export function createMockDevice(): MockDevice {
 			};
 			textures.push(texture);
 			return texture;
+		}),
+		createSampler: vi.fn((desc: GPUSamplerDescriptor = {}) => {
+			const sampler: MockSampler = {
+				__type: "Sampler",
+				descriptor: { ...desc },
+				label: desc.label,
+			};
+			samplers.push(sampler);
+			return sampler;
 		}),
 		createBindGroupLayout: vi.fn((desc) => ({ __type: "BindGroupLayout", desc, label: desc?.label })),
 		createBindGroup: vi.fn((desc) => ({ __type: "BindGroup", desc, label: desc?.label })),
