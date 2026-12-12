@@ -1,9 +1,20 @@
 import type { ShaderBuffer } from "./shader-buffer";
+import type { ShaderTexture } from "./shader-texture";
+
+export type BindingType =
+	| "storage"
+	| "read-only-storage"
+	| "uniform"
+	| "write-only-texture"
+	| "read-only-texture"
+	| "read-write-texture"
+	| "var";
 
 export type BindingDef = {
-	type: "storage" | "read-only-storage" | "uniform" | "write-only-texture" | "var";
+	type: BindingType;
 	name: string;
-	binding: ShaderBuffer
+	/** Buffer or texture resource supplied to the bind group. */
+	binding: ShaderBuffer | ShaderTexture;
 };
 
 export type BindingGroupDef = Record<string, BindingDef[]>;

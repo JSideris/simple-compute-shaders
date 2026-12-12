@@ -5,15 +5,19 @@
 import {
 	ShaderCompilationError,
 	ShaderValidationError,
+	ShaderTexture,
 } from "simple-compute-shaders";
 import type {
 	BaseShaderProps,
 	BindingDef,
+	BindingType,
 	BufferProps,
 	CompilationMessageLike,
 	ComputeShaderProps,
 	MappedShaderLine,
 	RenderShader2dProps,
+	TextureProps,
+	WgslTexture,
 } from "simple-compute-shaders";
 
 type IsAny<T> = 0 extends 1 & T ? true : false;
@@ -25,6 +29,9 @@ type _ComputeShaderPropsIsNotAny = AssertFalse<IsAny<ComputeShaderProps>>;
 type _RenderShader2dPropsIsNotAny = AssertFalse<IsAny<RenderShader2dProps>>;
 type _BufferPropsIsNotAny = AssertFalse<IsAny<BufferProps>>;
 type _BindingDefIsNotAny = AssertFalse<IsAny<BindingDef>>;
+type _BindingTypeIsNotAny = AssertFalse<IsAny<BindingType>>;
+type _TexturePropsIsNotAny = AssertFalse<IsAny<TextureProps>>;
+type _WgslTextureIsNotAny = AssertFalse<IsAny<WgslTexture>>;
 type _MappedShaderLineIsNotAny = AssertFalse<IsAny<MappedShaderLine>>;
 type _CompilationMessageLikeIsNotAny = AssertFalse<IsAny<CompilationMessageLike>>;
 
@@ -51,9 +58,15 @@ const bufferOk: BufferProps = {
 	dataType: "f32",
 };
 
+const textureOk: TextureProps = {
+	dataType: "texture_storage_2d<rgba8unorm, write>",
+	width: 4,
+	height: 4,
+};
+
 const bindingOk: BindingDef = {
-	type: "uniform",
-	name: "time",
+	type: "write-only-texture",
+	name: "out_tex",
 	binding: null as unknown as BindingDef["binding"],
 };
 
@@ -61,9 +74,11 @@ void baseOk;
 void computeOk;
 void renderOk;
 void bufferOk;
+void textureOk;
 void bindingOk;
 void ShaderCompilationError;
 void ShaderValidationError;
+void ShaderTexture;
 
 // Excess-property checks: if a type were `any`, these directives would be unused (TS2578).
 const baseBad: BaseShaderProps = {
@@ -98,6 +113,16 @@ const bufferBad: BufferProps = {
 	notARealBufferProp: true,
 };
 void bufferBad;
+
+const textureBad: TextureProps = {
+	dataType: "texture_2d<f32>",
+	width: 4,
+	height: 4,
+	format: "rgba8unorm",
+	// @ts-expect-error TextureProps must reject unknown props (not any)
+	notARealTextureProp: true,
+};
+void textureBad;
 
 const bindingBad: BindingDef = {
 	type: "uniform",
