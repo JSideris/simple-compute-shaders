@@ -93,43 +93,41 @@ export default class RenderShader2d extends Shader{
 		{ // Internal binding layout (time / count / optional canvas size).
 			const extraBindings: BindingDef[] = [];
 
-			// Preserve prior semantics: canvas-size uniforms are only attached
-			// when at least one of the built-in time/count buffers is enabled.
-			if (this.props.useTimeBuffer || this.props.useExecutionCountBuffer) {
-				if (this.props.sizeBufferStyle == "floats") {
-					this.widthBuffer = new UniformBuffer({
-						dataType: "f32",
-						canCopyDst: true
-					});
-					this.heightBuffer = new UniformBuffer({
-						dataType: "f32",
-						canCopyDst: true
-					});
-					extraBindings.push({
-						type: "uniform",
-						name: this.props.canvasWidthName || "canvas_width",
-						binding: this.widthBuffer
-					});
-					extraBindings.push({
-						type: "uniform",
-						name: this.props.canvasHeightName || "canvas_height",
-						binding: this.heightBuffer
-					});
-				}
-				else if (this.props.sizeBufferStyle == "vector") {
-					this.sizeVectorBuffer = new UniformBuffer({
-						dataType: "vec2<f32>",
-						canCopyDst: true
-					});
-					extraBindings.push({
-						type: "uniform",
-						name: this.props.canvasSizeName || "canvas_size",
-						binding: this.sizeVectorBuffer
-					});
-				}
-				else if (this.props.sizeBufferStyle != "none") {
-					throw new Error("Invalid sizeBufferStyle. Must be 'floats', 'vector', or 'none'.");
-				}
+			// Canvas-size uniforms follow sizeBufferStyle independently of
+			// time / execution-count built-ins.
+			if (this.props.sizeBufferStyle == "floats") {
+				this.widthBuffer = new UniformBuffer({
+					dataType: "f32",
+					canCopyDst: true
+				});
+				this.heightBuffer = new UniformBuffer({
+					dataType: "f32",
+					canCopyDst: true
+				});
+				extraBindings.push({
+					type: "uniform",
+					name: this.props.canvasWidthName || "canvas_width",
+					binding: this.widthBuffer
+				});
+				extraBindings.push({
+					type: "uniform",
+					name: this.props.canvasHeightName || "canvas_height",
+					binding: this.heightBuffer
+				});
+			}
+			else if (this.props.sizeBufferStyle == "vector") {
+				this.sizeVectorBuffer = new UniformBuffer({
+					dataType: "vec2<f32>",
+					canCopyDst: true
+				});
+				extraBindings.push({
+					type: "uniform",
+					name: this.props.canvasSizeName || "canvas_size",
+					binding: this.sizeVectorBuffer
+				});
+			}
+			else if (this.props.sizeBufferStyle != "none") {
+				throw new Error("Invalid sizeBufferStyle. Must be 'floats', 'vector', or 'none'.");
 			}
 
 			this._appendBuiltinUniformLayout(extraBindings);
@@ -236,17 +234,24 @@ export default class RenderShader2d extends Shader{
 		this._throwIfFailed();
 
 		{ // Update built-in buffers
-			if(this.widthBuffer && this.props.canvas.width !== this.lastWidth) {
-				this.widthBuffer.write(new Float32Array([this.props.canvas.width]));
+			const width = this.props.canvas.width;
+			const height = this.props.canvas.height;
+
+			if(this.widthBuffer && width !== this.lastWidth) {
+				this.widthBuffer.write(new Float32Array([width]));
+				this.lastWidth = width;
 			}
-			if(this.heightBuffer && this.props.canvas.height !== this.lastHeight) {
-				this.heightBuffer.write(new Float32Array([this.props.canvas.height]));
+			if(this.heightBuffer && height !== this.lastHeight) {
+				this.heightBuffer.write(new Float32Array([height]));
+				this.lastHeight = height;
 			}
 			if(this.sizeVectorBuffer && (
-				this.props.canvas.width !== this.lastWidth 
-				|| this.props.canvas.height !== this.lastHeight
+				width !== this.lastWidth
+				|| height !== this.lastHeight
 			)) {
-				this.sizeVectorBuffer.write(new Float32Array([this.props.canvas.width, this.props.canvas.height]));
+				this.sizeVectorBuffer.write(new Float32Array([width, height]));
+				this.lastWidth = width;
+				this.lastHeight = height;
 			}
 
 			this._updateBuiltinTimeAndCountBuffers();

@@ -417,5 +417,10 @@ export abstract class Shader {
 
 	abstract _configurePipeline(extraCode: string, layouts: GPUBindGroupLayout[]): void;
 
-	dispose(){};
+	dispose(){
+		this.timeBuffer?.dispose();
+		this.timeBuffer = undefined;
+		this.executionCountBuffer?.dispose();
+		this.executionCountBuffer = undefined;
+	}
 }

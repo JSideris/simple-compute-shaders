@@ -180,9 +180,9 @@ export type BuiltinUniformBindingOptions = {
 
 /**
  * Builds the default built-in uniform binding list (time / execution count),
- * optionally appending extra bindings (e.g. canvas size). Returns null when
- * neither time nor execution-count buffers are present — matching existing
- * semantics where canvas-size uniforms are only attached alongside those.
+ * optionally appending extra bindings (e.g. canvas size).
+ * Returns null when there is nothing to bind.
+ * Canvas-size extras are kept even when time/count buffers are absent.
  */
 export function buildBuiltinUniformBindings(
 	options: BuiltinUniformBindingOptions
@@ -195,7 +195,7 @@ export function buildBuiltinUniformBindings(
 		extraBindings = [],
 	} = options;
 
-	if (!timeBuffer && !executionCountBuffer) {
+	if (!timeBuffer && !executionCountBuffer && extraBindings.length === 0) {
 		return null;
 	}
 
