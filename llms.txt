@@ -18,6 +18,7 @@ const buf = new StorageBuffer({ dataType: "array<f32>", size: 64, canCopyDst: tr
 const cs = new ComputeShader({
   code: `@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>) { data[id.x] = data[id.x] + 1.0; }`,
   workgroupCount: [1, 1],
+  workgroupSize: [64, 1, 1], // match `@workgroup_size(64)`; needed for dispatchFor / calcWorkgroups
   bindingLayouts: [{ default: [{ type: "storage", name: "data", binding: buf }] }],
 });
 buf.write(new Float32Array(64));
