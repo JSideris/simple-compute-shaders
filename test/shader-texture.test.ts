@@ -186,6 +186,7 @@ describe("PER-1844: ShaderTexture", () => {
 		it("does not destroy caller-owned gpuTexture on dispose", () => {
 			const externalView = { __type: "ExternalView" };
 			const external = {
+				usage: GPUTextureUsage.STORAGE_BINDING,
 				createView: vi.fn(() => externalView),
 				destroy: vi.fn(),
 			} as unknown as GPUTexture;

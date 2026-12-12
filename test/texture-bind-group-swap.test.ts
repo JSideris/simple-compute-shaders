@@ -4,6 +4,7 @@ import ComputeShader from "../src/compute-shader";
 import RenderShader2d from "../src/render-shader-2d";
 import { ShaderTexture } from "../src/shader-texture";
 import { PingPongTexturePair } from "../src/ping-pong-texture-pair";
+import { ShaderSampler } from "../src/shader-sampler";
 import { StorageBuffer } from "../src/shader-buffer";
 import {
 	createMockCanvas,
@@ -494,6 +495,137 @@ describe("PER-1846: texture bind-group swapping and ping-pong", () => {
 			b.dispose();
 			expect(a.texture).toBeNull();
 			expect(b.texture).toBeNull();
+		});
+	});
+
+	describe("PR review fixes (BindingDef ownership + slot validation)", () => {
+		it("clones BindingDef objects so setBinding does not mutate shared/frozen caller defs", () => {
+			const a = dualUsageTexture("A");
+			const b = dualUsageTexture("B");
+			const c = dualUsageTexture("C");
+			const srcDef = { type: "var" as const, name: "src", binding: a };
+			const dstDef = { type: "write-only-texture" as const, name: "dst", binding: b };
+			const props = deepFreeze({
+				code: "@compute @workgroup_size(1) fn main() {}",
+				workgroupCount: [1, 1, 1] as [number, number, number],
+				bindingLayouts: [{
+					default: [srcDef, dstDef],
+				}],
+				useTimeBuffer: false,
+				useExecutionCountBuffer: false,
+			});
+
+			const first = new ComputeShader(props);
+			const second = new ComputeShader(props);
+
+			expect(() => first.setBinding("src", c)).not.toThrow();
+
+			expect(srcDef.binding).toBe(a);
+			expect(first.props.bindingLayouts[0].default[0].binding).toBe(c);
+			expect(second.props.bindingLayouts[0].default[0].binding).toBe(a);
+			expect(first.props.bindingLayouts[0].default[0]).not.toBe(srcDef);
+			expect(second.props.bindingLayouts[0].default[0]).not.toBe(
+				first.props.bindingLayouts[0].default[0]
+			);
+
+			second.dispatch();
+			const entries = (
+				device._lastComputePass!.setBindGroup.mock.calls[0][1] as {
+					desc: { entries: GPUBindGroupEntry[] };
+				}
+			).desc.entries;
+			expect(entries[0].resource).toBe(a.sampledView);
+		});
+
+		it("rejects view-dimension / sample-type / multisample mismatches on setBinding", () => {
+			const a = dualUsageTexture("A");
+			const b = dualUsageTexture("B");
+			const shader = createPingPongCompute(a, b);
+
+			const arrayTex = new ShaderTexture({
+				dataType: "texture_2d_array<f32>",
+				format: "rgba8unorm",
+				width: 8,
+				height: 8,
+				depthOrArrayLayers: 2,
+				storageAccess: "write",
+				label: "array",
+			});
+			expect(() => shader.setBinding("src", arrayTex)).toThrow(/view dimension|dimension/i);
+
+			const sintTex = new ShaderTexture({
+				dataType: "texture_2d<i32>",
+				format: "rgba8sint",
+				width: 8,
+				height: 8,
+				storageAccess: "write",
+				label: "sint",
+			});
+			expect(() => shader.setBinding("src", sintTex)).toThrow(/sample type|baseType/i);
+
+			const msaa = new ShaderTexture({
+				dataType: "texture_multisampled_2d<f32>",
+				format: "rgba8unorm",
+				width: 8,
+				height: 8,
+				sampleCount: 4,
+				label: "msaa",
+			});
+			expect(() => shader.setBinding("src", msaa)).toThrow(/multisample/i);
+		});
+
+		it("rejects assigning a texture into a sampler slot", () => {
+			const tex = dualUsageTexture("tex");
+			const sampler = new ShaderSampler({});
+			const shader = new ComputeShader({
+				code: "@compute @workgroup_size(1) fn main() {}",
+				workgroupCount: [1, 1, 1],
+				bindingLayouts: [{
+					default: [
+						{ type: "var", name: "src", binding: tex },
+						{ type: "var", name: "samp", binding: sampler },
+					],
+				}],
+				useTimeBuffer: false,
+				useExecutionCountBuffer: false,
+			});
+			expect(() => shader.setBinding("samp", dualUsageTexture("other"))).toThrow(
+				/sampler|incompatible/i
+			);
+		});
+
+		it("rejects caller-owned textures that lack STORAGE_BINDING despite storageAccess", () => {
+			const externalView = { __type: "ExternalView" };
+			const external = {
+				usage: GPUTextureUsage.TEXTURE_BINDING,
+				createView: vi.fn(() => externalView),
+				destroy: vi.fn(),
+			} as unknown as GPUTexture;
+
+			expect(() => new ShaderTexture({
+				dataType: "texture_2d<f32>",
+				format: "rgba8unorm",
+				width: 4,
+				height: 4,
+				storageAccess: "write",
+				gpuTexture: external,
+				label: "caller-sampled-only",
+			})).toThrow(/STORAGE_BINDING|usage/i);
+
+			const sampledOnlyExternal = {
+				usage: GPUTextureUsage.TEXTURE_BINDING,
+				createView: vi.fn(() => ({ __type: "ExternalView2" })),
+				destroy: vi.fn(),
+			} as unknown as GPUTexture;
+			const wrapped = new ShaderTexture({
+				dataType: "texture_2d<f32>",
+				format: "rgba8unorm",
+				width: 4,
+				height: 4,
+				gpuTexture: sampledOnlyExternal,
+				label: "caller-sampled",
+			});
+			expect(() => wrapped.assertCompatibleWithRole("storage")).toThrow(/STORAGE_BINDING|usage/i);
 		});
 	});
 });

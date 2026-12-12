@@ -26,3 +26,20 @@ export function cloneRecordOfArrays<T>(
 	}
 	return next;
 }
+
+/**
+ * Clone binding-layout records and each BindingDef object so shaders own their
+ * definitions and {@link import("./shader").Shader.setBinding} cannot mutate
+ * caller-supplied or shared BindingDef instances.
+ */
+export function cloneBindingLayouts<T extends Record<string, Array<{ type: unknown; name: string; binding: unknown }>>>(
+	layouts: T[]
+): T[] {
+	return layouts.map((layout) => {
+		const next = {} as T;
+		for (const key of Object.keys(layout)) {
+			(next as Record<string, unknown>)[key] = layout[key].map((def) => ({ ...def }));
+		}
+		return next;
+	});
+}

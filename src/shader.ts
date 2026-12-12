@@ -12,7 +12,7 @@ import {
 	ShaderValidationError,
 	type PendingShaderModule,
 } from "./shader-helpers";
-import { cloneRecordOfArrays, isValidWebGpuVarName } from "./util";
+import { cloneBindingLayouts, isValidWebGpuVarName } from "./util";
 
 export type ShaderBindingResource = ShaderBuffer | ShaderTexture | ShaderSampler;
 
@@ -52,9 +52,7 @@ function cloneBaseShaderProps<T extends BaseShaderProps>(props: T): T {
 	return {
 		...props,
 		code: Array.isArray(props.code) ? [...props.code] : props.code,
-		bindingLayouts: (props.bindingLayouts ?? []).map(
-			(layout) => cloneRecordOfArrays(layout) as BindingGroupDef
-		),
+		bindingLayouts: cloneBindingLayouts(props.bindingLayouts ?? []) as BindingGroupDef[],
 	};
 }
 
@@ -539,57 +537,91 @@ export abstract class Shader {
 		slot: BindingDef,
 		resource: ShaderBindingResource
 	): void {
-		if (resource instanceof ShaderTexture) {
-			if (!(slot.binding instanceof ShaderTexture) && !isStorageTextureBindingType(slot.type) && slot.type !== "var") {
+		const current = slot.binding;
+
+		if (current instanceof ShaderSampler) {
+			if (!(resource instanceof ShaderSampler)) {
 				throw new Error(
-					`Binding "${slot.name}" is not a texture slot; cannot assign a ShaderTexture.`
+					`Binding "${slot.name}" is a sampler slot; got incompatible ${resource.constructor.name}.`
 				);
 			}
-			if (isBufferBindingType(slot.type)) {
+			if (resource.getSamplerBindingType() !== current.getSamplerBindingType()) {
 				throw new Error(
-					`Binding "${slot.name}" expects a buffer resource, got a ShaderTexture.`
+					`Incompatible sampler binding type for "${slot.name}": expected '${current.getSamplerBindingType()}', got '${resource.getSamplerBindingType()}'.`
+				);
+			}
+			return;
+		}
+
+		if (current instanceof ShaderTexture) {
+			if (!(resource instanceof ShaderTexture)) {
+				throw new Error(
+					`Binding "${slot.name}" is a texture slot; got incompatible ${resource.constructor.name}.`
 				);
 			}
 			const role = textureRoleForBindingType(slot.type) ?? (
-				slot.binding instanceof ShaderTexture && slot.binding.isStorageTexture()
-					? "storage"
-					: "sampled"
+				current.isStorageTexture() ? "storage" : "sampled"
 			);
 			resource.assertCompatibleWithRole(role);
 
-			if (slot.binding instanceof ShaderTexture) {
-				if (resource.baseType !== slot.binding.baseType) {
+			const expectedDim = current.getViewDimension(role);
+			const actualDim = resource.getViewDimension(role);
+			if (actualDim !== expectedDim) {
+				throw new Error(
+					`Incompatible texture view dimension for binding "${slot.name}": expected '${expectedDim}', got '${actualDim}'.`
+				);
+			}
+
+			if (role === "sampled") {
+				const expectedSample = current.getSampleType();
+				const actualSample = resource.getSampleType();
+				if (actualSample !== expectedSample) {
 					throw new Error(
-						`Incompatible texture baseType for binding "${slot.name}": expected '${slot.binding.baseType}', got '${resource.baseType}'.`
+						`Incompatible texture sample type for binding "${slot.name}": expected '${expectedSample}', got '${actualSample}'.`
 					);
 				}
-				if (resource.format !== slot.binding.format && role === "storage") {
+				if (resource.isMultisampled() !== current.isMultisampled()) {
 					throw new Error(
-						`Incompatible texture format for binding "${slot.name}": expected '${slot.binding.format}', got '${resource.format}'.`
+						`Incompatible texture multisampling for binding "${slot.name}": expected multisampled=${current.isMultisampled()}, got ${resource.isMultisampled()}.`
+					);
+				}
+			} else {
+				if (resource.format !== current.format) {
+					throw new Error(
+						`Incompatible texture format for binding "${slot.name}": expected '${current.format}', got '${resource.format}'.`
+					);
+				}
+				const expectedAccess = current.getStorageAccess();
+				const actualAccess = resource.getStorageAccess();
+				if (expectedAccess && actualAccess && actualAccess !== expectedAccess) {
+					throw new Error(
+						`Incompatible storage texture access for binding "${slot.name}": expected '${expectedAccess}', got '${actualAccess}'.`
 					);
 				}
 			}
-			return;
-		}
 
-		if (resource instanceof ShaderSampler) {
-			if (!(slot.binding instanceof ShaderSampler)) {
+			if (resource.baseType !== current.baseType) {
 				throw new Error(
-					`Binding "${slot.name}" is incompatible with ShaderSampler (expected ${slot.binding.constructor.name}).`
+					`Incompatible texture baseType for binding "${slot.name}": expected '${current.baseType}', got '${resource.baseType}'.`
 				);
 			}
 			return;
 		}
 
-		// ShaderBuffer
-		if (slot.binding instanceof ShaderTexture || slot.binding instanceof ShaderSampler) {
+		// Buffer slot
+		if (resource instanceof ShaderTexture || resource instanceof ShaderSampler) {
 			throw new Error(
-				`Binding "${slot.name}" expects a texture/sampler, got an incompatible buffer resource.`
+				`Binding "${slot.name}" expects a buffer resource, got incompatible ${resource.constructor.name}.`
 			);
 		}
 		if (!isBufferBindingType(slot.type) && slot.type !== "var") {
 			throw new Error(
 				`Binding "${slot.name}" is incompatible with buffer resources.`
+			);
+		}
+		if (resource.baseType !== current.baseType) {
+			throw new Error(
+				`Incompatible buffer baseType for binding "${slot.name}": expected '${current.baseType}', got '${resource.baseType}'.`
 			);
 		}
 	}

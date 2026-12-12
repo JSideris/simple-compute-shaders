@@ -1,5 +1,10 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { cloneRecordOfArrays, getCurrentTime, isValidWebGpuVarName } from "../src/util";
+import {
+	cloneBindingLayouts,
+	cloneRecordOfArrays,
+	getCurrentTime,
+	isValidWebGpuVarName,
+} from "../src/util";
 
 describe("isValidWebGpuVarName", () => {
 	it("accepts typical WGSL identifiers", () => {
@@ -35,6 +40,19 @@ describe("cloneRecordOfArrays", () => {
 		expect(cloned.a).not.toBe(original.a);
 		cloned.a.push(9);
 		expect(original.a).toEqual([1, 2]);
+	});
+});
+
+describe("cloneBindingLayouts", () => {
+	it("deep-clones BindingDef objects so mutations stay local", () => {
+		const def = { type: "var", name: "src", binding: { id: 1 } };
+		const original = [{ default: [def] }];
+		const cloned = cloneBindingLayouts(original);
+		expect(cloned).toEqual(original);
+		expect(cloned[0]).not.toBe(original[0]);
+		expect(cloned[0].default[0]).not.toBe(def);
+		cloned[0].default[0].binding = { id: 2 };
+		expect(def.binding).toEqual({ id: 1 });
 	});
 });
 

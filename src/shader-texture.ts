@@ -359,7 +359,8 @@ export class ShaderTexture {
 			if (this.props.gpuTexture) {
 				this._ownsTexture = false;
 				this.texture = this.props.gpuTexture;
-				this._usageFlags = (this.texture as GPUTexture).usage ?? 0;
+				this._usageFlags = Number((this.texture as GPUTexture).usage ?? 0);
+				this._assertGpuUsageMatchesRoles();
 			} else {
 				let usage = 0;
 				if (this._storageInfo) {
@@ -447,14 +448,19 @@ export class ShaderTexture {
 		return parseStorageTextureType(this.dataType) !== null;
 	}
 
-	/** True when this texture can be bound as a sampled (`texture_*`) slot. */
+	/** True when metadata says this texture can act as a sampled (`texture_*`) slot. */
 	supportsSampledBinding(): boolean {
-		return this._sampledInfo !== null || this.dataType === "texture_external" || this._dualUsage && !!this._sampledDataType;
+		return this._sampledInfo !== null || this.dataType === "texture_external" || (this._dualUsage && !!this._sampledDataType);
 	}
 
-	/** True when this texture can be bound as a storage (`texture_storage_*`) slot. */
+	/** True when metadata says this texture can act as a storage (`texture_storage_*`) slot. */
 	supportsStorageBinding(): boolean {
 		return this._storageInfo !== null;
+	}
+
+	/** True when the WGSL/sampled type is multisampled. */
+	isMultisampled(): boolean {
+		return this.sampleCount > 1 || !!this._sampledInfo?.multisampled;
 	}
 
 	/** WebGPU storage-texture access mode, or null when storage binding is unavailable. */
@@ -571,19 +577,28 @@ export class ShaderTexture {
 		return this.dataType;
 	}
 
-	/** GPUTextureUsage flags used when this wrapper created the texture (0 for caller-owned). */
+	/** Actual GPUTextureUsage flags for the underlying texture. */
 	getUsageFlags(): number {
-		if (this.props.gpuTexture && this.texture) {
-			return (this.texture as GPUTexture).usage ?? this._usageFlags;
+		if (this.texture && typeof (this.texture as GPUTexture).usage === "number") {
+			return Number((this.texture as GPUTexture).usage);
 		}
 		return this._usageFlags;
 	}
 
-	/** Assert this texture can fill a sampled or storage bind-group slot. */
+	/**
+	 * Assert this texture can fill a sampled or storage bind-group slot.
+	 * Checks both declared roles and the real GPUTextureUsage flags.
+	 */
 	assertCompatibleWithRole(role: TextureBindingRole): void {
 		this._assertUsable();
+		const usage = this.getUsageFlags();
 		if (role === "sampled") {
 			if (!this.supportsSampledBinding()) {
+				throw new Error(
+					`Texture "${this.label ?? this.dataType}" cannot be bound as sampled: not configured for TEXTURE_BINDING.`
+				);
+			}
+			if ((usage & GPUTextureUsage.TEXTURE_BINDING) === 0) {
 				throw new Error(
 					`Texture "${this.label ?? this.dataType}" cannot be bound as sampled: missing TEXTURE_BINDING usage.`
 				);
@@ -592,7 +607,26 @@ export class ShaderTexture {
 		}
 		if (!this.supportsStorageBinding()) {
 			throw new Error(
+				`Texture "${this.label ?? this.dataType}" cannot be bound as storage: not configured for STORAGE_BINDING.`
+			);
+		}
+		if ((usage & GPUTextureUsage.STORAGE_BINDING) === 0) {
+			throw new Error(
 				`Texture "${this.label ?? this.dataType}" cannot be bound as storage: missing STORAGE_BINDING usage.`
+			);
+		}
+	}
+
+	private _assertGpuUsageMatchesRoles(): void {
+		const usage = this.getUsageFlags();
+		if (this.supportsSampledBinding() && (usage & GPUTextureUsage.TEXTURE_BINDING) === 0) {
+			throw new Error(
+				`Caller-owned gpuTexture is missing TEXTURE_BINDING usage required for sampled binding.`
+			);
+		}
+		if (this.supportsStorageBinding() && (usage & GPUTextureUsage.STORAGE_BINDING) === 0) {
+			throw new Error(
+				`Caller-owned gpuTexture is missing STORAGE_BINDING usage required for storage binding.`
 			);
 		}
 	}
