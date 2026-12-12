@@ -11,6 +11,7 @@ describe("isValidWebGpuVarName", () => {
 		expect(isValidWebGpuVarName("time")).toBe(true);
 		expect(isValidWebGpuVarName("execution_count")).toBe(true);
 		expect(isValidWebGpuVarName("_private")).toBe(true);
+		expect(isValidWebGpuVarName("_foo")).toBe(true);
 		expect(isValidWebGpuVarName("canvasWidth2")).toBe(true);
 	});
 
@@ -22,12 +23,34 @@ describe("isValidWebGpuVarName", () => {
 		expect(isValidWebGpuVarName("dot.name")).toBe(false);
 	});
 
+	it("rejects lone underscore and double-underscore prefixes per WGSL", () => {
+		expect(isValidWebGpuVarName("_")).toBe(false);
+		expect(isValidWebGpuVarName("__")).toBe(false);
+		expect(isValidWebGpuVarName("__foo")).toBe(false);
+		expect(isValidWebGpuVarName("___bar")).toBe(false);
+	});
+
 	it("rejects WGSL reserved keywords", () => {
 		expect(isValidWebGpuVarName("var")).toBe(false);
 		expect(isValidWebGpuVarName("fn")).toBe(false);
 		expect(isValidWebGpuVarName("uniform")).toBe(false);
 		expect(isValidWebGpuVarName("f32")).toBe(false);
 		expect(isValidWebGpuVarName("array")).toBe(false);
+		expect(isValidWebGpuVarName("override")).toBe(false);
+		expect(isValidWebGpuVarName("alias")).toBe(false);
+		expect(isValidWebGpuVarName("loop")).toBe(false);
+		expect(isValidWebGpuVarName("switch")).toBe(false);
+		expect(isValidWebGpuVarName("discard")).toBe(false);
+		expect(isValidWebGpuVarName("diagnostic")).toBe(false);
+		expect(isValidWebGpuVarName("requires")).toBe(false);
+		expect(isValidWebGpuVarName("const")).toBe(false);
+		expect(isValidWebGpuVarName("struct")).toBe(false);
+		expect(isValidWebGpuVarName("const_assert")).toBe(false);
+		// Spec reserved words (not keywords) must also be rejected.
+		expect(isValidWebGpuVarName("NULL")).toBe(false);
+		expect(isValidWebGpuVarName("co_await")).toBe(false);
+		expect(isValidWebGpuVarName("writeonly")).toBe(false);
+		expect(isValidWebGpuVarName("yield")).toBe(false);
 	});
 });
 

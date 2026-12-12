@@ -1,9 +1,26 @@
 import { Shader } from "./shader";
 import type { BaseShaderProps } from "./shader-types";
 import { releasePassRecording } from "./pass-recording";
+import { isValidWebGpuVarName } from "./util";
+import {
+	dispatchSize,
+	normalizeWorkgroupSize,
+} from "./workgroup";
 
 export type ComputeShaderProps = BaseShaderProps & {
 	workgroupCount: [number, number, number] | [number, number];
+	/**
+	 * Local workgroup size used by {@link ComputeShader.calcWorkgroups},
+	 * {@link ComputeShader.dispatchFor}, and {@link ComputeShader.encodePassFor}.
+	 * Defaults to `[1, 1, 1]` when omitted. Must match the shader's
+	 * `@workgroup_size` for correct coverage.
+	 */
+	workgroupSize?: number | [number, number] | [number, number, number];
+	/**
+	 * WGSL compute entry point name.
+	 * @default "main"
+	 */
+	entryPoint?: string;
 }
 
 export type ComputePassOptions = {
@@ -15,13 +32,24 @@ export default class ComputeShader extends Shader{
 	pipeline!: GPUComputePipeline;
 	/** Initialized by `Shader` via a defensive clone; narrowed here for compute props. */
 	props!: ComputeShaderProps;
+	/** Normalized 3D workgroup size used by dispatch helpers. */
+	readonly workgroupSize: [number, number, number];
 
 	constructor(props: ComputeShaderProps){
 		super(props);
+		this.workgroupSize = normalizeWorkgroupSize(props.workgroupSize);
+		const entryPoint = props.entryPoint ?? "main";
+		if (!isValidWebGpuVarName(entryPoint)) {
+			throw new Error(
+				`Invalid entryPoint "${entryPoint}". Must be a valid WGSL identifier.`
+			);
+		}
 		// Keep the defensive clone from Shader; only narrow and copy workgroupCount.
 		this.props = {
 			...this.props,
 			workgroupCount: [...props.workgroupCount] as ComputeShaderProps["workgroupCount"],
+			workgroupSize: this.workgroupSize,
+			entryPoint,
 		};
 		this._shaderLabel = props.label ?? "ComputeShader";
 
@@ -39,6 +67,14 @@ export default class ComputeShader extends Shader{
 	}
 
 	/**
+	 * Compute dispatch workgroup counts from element counts using this
+	 * shader's configured {@link workgroupSize}.
+	 */
+	calcWorkgroups(x: number, y: number = 1, z: number = 1): [number, number, number] {
+		return dispatchSize([x, y, z], this.workgroupSize);
+	}
+
+	/**
 	 * Record a compute pass into `commandEncoder` without finishing or submitting.
 	 * Prefer {@link dispatch} for a one-shot submit, or chain multiple
 	 * `encodePass` calls via `submitPasses` / {@link ShaderCommandBatch}.
@@ -47,10 +83,65 @@ export default class ComputeShader extends Shader{
 		commandEncoder: GPUCommandEncoder,
 		props?: ComputePassOptions
 	): void {
+		this._encodePassWithCount(
+			commandEncoder,
+			this.props.workgroupCount[0],
+			this.props.workgroupCount[1] ?? 1,
+			this.props.workgroupCount[2] ?? 1,
+			props
+		);
+	}
+
+	/**
+	 * Like {@link encodePass}, but dispatches enough workgroups to cover
+	 * `x`/`y`/`z` elements given {@link workgroupSize}.
+	 */
+	encodePassFor(
+		commandEncoder: GPUCommandEncoder,
+		x: number,
+		y: number = 1,
+		z: number = 1,
+		props?: ComputePassOptions
+	): void {
+		const [wx, wy, wz] = this.calcWorkgroups(x, y, z);
+		this._encodePassWithCount(commandEncoder, wx, wy, wz, props);
+	}
+
+	dispatch(props?: ComputePassOptions) {
+		this._dispatchWithCount(
+			this.props.workgroupCount[0],
+			this.props.workgroupCount[1] ?? 1,
+			this.props.workgroupCount[2] ?? 1,
+			props
+		);
+	}
+
+	/**
+	 * Like {@link dispatch}, but dispatches enough workgroups to cover
+	 * `x`/`y`/`z` elements given {@link workgroupSize}. Does not mutate
+	 * {@link ComputeShaderProps.workgroupCount}.
+	 */
+	dispatchFor(
+		x: number,
+		y: number = 1,
+		z: number = 1,
+		props?: ComputePassOptions
+	): void {
+		const [wx, wy, wz] = this.calcWorkgroups(x, y, z);
+		this._dispatchWithCount(wx, wy, wz, props);
+	}
+
+	private _encodePassWithCount(
+		commandEncoder: GPUCommandEncoder,
+		wx: number,
+		wy: number,
+		wz: number,
+		props?: ComputePassOptions
+	): void {
 		this._throwIfUnusable();
 		this._throwIfNotReadyForEncoding();
 
-		if (this.props.workgroupCount.some(count => count === 0)) {
+		if (wx === 0 || wy === 0 || wz === 0) {
 			return;
 		}
 
@@ -62,16 +153,19 @@ export default class ComputeShader extends Shader{
 			(index, group) => passEncoder.setBindGroup(index, group),
 			props?.bindGroups
 		);
-		passEncoder.dispatchWorkgroups(
-			this.props.workgroupCount[0], this.props.workgroupCount[1], this.props.workgroupCount[2]
-		);
+		passEncoder.dispatchWorkgroups(wx, wy, wz);
 		passEncoder.end();
 	}
 
-	dispatch(props?: ComputePassOptions) {
+	private _dispatchWithCount(
+		wx: number,
+		wy: number,
+		wz: number,
+		props?: ComputePassOptions
+	): void {
 		this._throwIfUnusable();
 
-		if (this.props.workgroupCount.some(count => count === 0)) {
+		if (wx === 0 || wy === 0 || wz === 0) {
 			return;
 		}
 
@@ -86,9 +180,7 @@ export default class ComputeShader extends Shader{
 				(index, group) => passEncoder.setBindGroup(index, group),
 				props?.bindGroups
 			);
-			passEncoder.dispatchWorkgroups(
-				this.props.workgroupCount[0], this.props.workgroupCount[1], this.props.workgroupCount[2]
-			);
+			passEncoder.dispatchWorkgroups(wx, wy, wz);
 			passEncoder.end();
 			Shader.device.queue.submit([commandEncoder.finish()]);
 		} finally {
@@ -101,16 +193,21 @@ export default class ComputeShader extends Shader{
 		let shaderModule = Shader.device.createShaderModule({ code, label });
 		this._registerShaderModule(shaderModule, label);
 
+		const compute: GPUProgrammableStage = {
+			module: shaderModule,
+			entryPoint: this.props.entryPoint ?? "main",
+		};
+		if (this.props.constants) {
+			compute.constants = this.props.constants;
+		}
+
 		this.pipeline = Shader.device.createComputePipeline({
 			label,
 			layout: Shader.device.createPipelineLayout({
 				label: `${label}:pipeline-layout`,
 				bindGroupLayouts: layouts,
 			}),
-			compute: {
-				module: shaderModule,
-				entryPoint: "main",
-			},
+			compute,
 		});
 	}
 }

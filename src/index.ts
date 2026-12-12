@@ -1,7 +1,7 @@
 /// <reference types="@webgpu/types" preserve="true" />
 
 export { Shader } from './shader';
-export type { DeviceLostListener } from './shader';
+export type { DeviceLostListener, InitializeOptions } from './shader';
 export { default as RenderShader2d } from './render-shader-2d';
 export { default as ComputeShader } from './compute-shader';
 export { ShaderBuffer, StorageBuffer, UniformBuffer, IndirectBuffer } from './shader-buffer';
@@ -14,7 +14,18 @@ export {
 	submitPasses,
 	releasePassRecording,
 } from './shader-command-batch';
-export type { BaseShaderProps, BindingDef, BindingGroupDef, BindingType } from './shader-types';
+export { calcWorkgroups, dispatchSize, normalizeWorkgroupSize } from './workgroup';
+export { resolveBlendState } from './blend';
+export type { BlendPreset } from './blend';
+export { measurePass, createTimestampProfiler } from './shader-profiling';
+export type { MeasurePassResult, TimestampProfiler } from './shader-profiling';
+export type {
+	BaseShaderProps,
+	BindingDef,
+	BindingGroupDef,
+	BindingType,
+	ShaderDefineValue,
+} from './shader-types';
 export type { ComputeShaderProps, ComputePassOptions } from './compute-shader';
 export type { RenderShader2dProps, RenderPassOptions } from './render-shader-2d';
 export type { ShaderBindingResource } from './shader';

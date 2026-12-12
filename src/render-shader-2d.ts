@@ -4,23 +4,40 @@ import { ShaderTexture } from "./shader-texture";
 import type { BaseShaderProps, BindingDef } from "./shader-types";
 import { releasePassRecording } from "./pass-recording";
 import { isValidWebGpuVarName } from "./util";
+import { resolveBlendState, type BlendPreset } from "./blend";
 
-const defaultVertexShader = /*WGSL*/`
-struct VertexOutput {
+export type { BlendPreset };
+
+const DEFAULT_VERTEX_STRUCT_NAME = "VertexOutput";
+/** Used when `vertexEntryPoint` would collide with {@link DEFAULT_VERTEX_STRUCT_NAME}. */
+const FALLBACK_VERTEX_STRUCT_NAME = "ScsVertexOutput";
+
+/**
+ * Build the fullscreen-quad vertex module, renaming the output struct when the
+ * selected entry point would collide with `VertexOutput` at module scope.
+ */
+function buildDefaultVertexShader(entryPoint: string): string {
+	const structName =
+		entryPoint === DEFAULT_VERTEX_STRUCT_NAME
+			? FALLBACK_VERTEX_STRUCT_NAME
+			: DEFAULT_VERTEX_STRUCT_NAME;
+	return /*WGSL*/`
+struct ${structName} {
 	@builtin(position) Position : vec4<f32>,
 	@location(0) fragPosition: vec4<f32>,
 }
 
 @vertex
-fn main(
+fn ${entryPoint}(
 	@location(0) position : vec4<f32>,
-) -> VertexOutput {
-	var output : VertexOutput;
+) -> ${structName} {
+	var output : ${structName};
 	output.Position = position;
 	output.fragPosition = 0.5 * (position + vec4(1.0, 1.0, 1.0, 1.0));
 	return output;
 }
-`
+`;
+}
 
 /**
  * Per-pass options for {@link RenderShader2d.pass}.
@@ -96,7 +113,23 @@ export type RenderShader2dProps = BaseShaderProps & {
 	 * the format must equal `Shader.presentationFormat`.
 	 */
 	targetFormat?: GPUTextureFormat;
-	// blendMode?: 0
+	/**
+	 * Color-target blend state: a named preset or a raw {@link GPUBlendState}.
+	 * `"none"` / omitted leaves blending disabled.
+	 */
+	blend?: GPUBlendState | BlendPreset;
+	/** Optional color write mask for the pipeline color target. */
+	writeMask?: GPUColorWriteFlags;
+	/**
+	 * WGSL vertex entry point name (built-in fullscreen quad).
+	 * @default "main"
+	 */
+	vertexEntryPoint?: string;
+	/**
+	 * WGSL fragment entry point name.
+	 * @default "main"
+	 */
+	fragmentEntryPoint?: string;
 } & (
 	{
 		/**
@@ -148,6 +181,8 @@ export default class RenderShader2d extends Shader{
 			if(this.props.sizeBufferStyle == "floats" && !this.props.canvasWidthName) this.props.canvasWidthName = "canvas_width";
 			if(this.props.sizeBufferStyle == "floats" && !this.props.canvasHeightName) this.props.canvasHeightName = "canvas_height";
 			if(this.props.sizeBufferStyle == "vector" && !this.props.canvasSizeName) this.props.canvasSizeName = "canvas_size";
+			if(!this.props.vertexEntryPoint) this.props.vertexEntryPoint = "main";
+			if(!this.props.fragmentEntryPoint) this.props.fragmentEntryPoint = "main";
 		}
 
 		{ // Target / canvas contract.
@@ -189,6 +224,17 @@ export default class RenderShader2d extends Shader{
 		}
 
 		{ // Validation
+			if (this.props.vertexEntryPoint && !isValidWebGpuVarName(this.props.vertexEntryPoint)) {
+				throw new Error(
+					`Invalid vertexEntryPoint "${this.props.vertexEntryPoint}". Must be a valid WGSL identifier.`
+				);
+			}
+			if (this.props.fragmentEntryPoint && !isValidWebGpuVarName(this.props.fragmentEntryPoint)) {
+				throw new Error(
+					`Invalid fragmentEntryPoint "${this.props.fragmentEntryPoint}". Must be a valid WGSL identifier.`
+				);
+			}
+
 			if(this.props.sizeBufferStyle == "floats"){
 
 				if(this.props.canvasWidthName && !isValidWebGpuVarName(this.props.canvasWidthName)){
@@ -278,8 +324,9 @@ export default class RenderShader2d extends Shader{
 		{ // Create the pipeline.
 			const vertexLabel = `${label}:vertex`;
 			const fragmentLabel = `${label}:fragment`;
+			const vertexEntryPoint = this.props.vertexEntryPoint ?? "main";
 			let vertexShader = Shader.device.createShaderModule({
-				code: defaultVertexShader,
+				code: buildDefaultVertexShader(vertexEntryPoint),
 				label: vertexLabel,
 			});
 			let fragmentShader = Shader.device.createShaderModule({
@@ -288,6 +335,42 @@ export default class RenderShader2d extends Shader{
 			});
 			this._registerShaderModule(vertexShader, vertexLabel, 0);
 			this._registerShaderModule(fragmentShader, fragmentLabel);
+
+			const blend = resolveBlendState(this.props.blend);
+			const colorTarget: GPUColorTargetState = {
+				format: this._colorTargetFormat,
+			};
+			if (blend) {
+				colorTarget.blend = blend;
+			}
+			if (this.props.writeMask !== undefined) {
+				colorTarget.writeMask = this.props.writeMask;
+			}
+
+			const vertexStage: GPUVertexState = {
+				module: vertexShader,
+				entryPoint: vertexEntryPoint,
+				buffers: [
+					{
+						arrayStride: 4 * Float32Array.BYTES_PER_ELEMENT ,
+						attributes: [
+							{
+								shaderLocation: 0,
+								format: "float32x4" as "float32x4",
+								offset: 0,
+							}
+						]
+					}
+				],
+			};
+			const fragmentStage: GPUFragmentState = {
+				module: fragmentShader,
+				entryPoint: this.props.fragmentEntryPoint ?? "main",
+				targets: [colorTarget],
+			};
+			if (this.props.constants) {
+				fragmentStage.constants = this.props.constants;
+			}
 
 			this.pipeline = Shader.device.createRenderPipeline({
 				label,
@@ -298,32 +381,8 @@ export default class RenderShader2d extends Shader{
 				primitive: {
 					topology: 'triangle-list',
 				},
-				vertex: {
-					module: vertexShader,
-					entryPoint: 'main',
-					buffers: [
-						{
-							arrayStride: 4 * Float32Array.BYTES_PER_ELEMENT ,
-							attributes: [
-								{
-									shaderLocation: 0,
-									format: "float32x4" as "float32x4",
-									offset: 0,
-								}
-							]
-						}
-					],
-				},
-				fragment: {
-					module: fragmentShader,
-					entryPoint: 'main',
-					targets: [
-						{
-							format: this._colorTargetFormat,
-						},
-					],
-				},
-
+				vertex: vertexStage,
+				fragment: fragmentStage,
 			});
 		}
 
