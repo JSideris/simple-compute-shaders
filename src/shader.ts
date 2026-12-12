@@ -68,6 +68,11 @@ export abstract class Shader {
 		deviceLostListeners.clear();
 	}
 
+	/** @internal Exposes device-lost listener count for unit tests. */
+	static deviceLostListenerCountForTests(): number {
+		return deviceLostListeners.size;
+	}
+
 	/**
 	 * Subscribe to WebGPU device-loss notifications. Returns an unsubscribe function.
 	 * Listeners are invoked only for the device that was current when it was lost

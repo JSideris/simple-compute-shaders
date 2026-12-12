@@ -462,11 +462,6 @@ export abstract class ShaderBuffer {
 		if(!Shader.isInitialized) throw new Error("Call `Shader.initialize()` before creating buffers.");
 
 		this._owningDevice = Shader.device;
-		this._unsubscribeDeviceLost = Shader.onDeviceLost(() => {
-			this._deviceLost = true;
-			this._destroyStagingBuffer();
-		});
-
 		this.props = cloneBufferProps(props);
 
 		let bufferUsage = mainUsage;
@@ -497,43 +492,62 @@ export abstract class ShaderBuffer {
 			uniform: this.uniformLayout,
 		});
 
-		this.buffer = Shader.device.createBuffer({
-			size: this.sizeBytes,
-			usage: bufferUsage,
-			mappedAtCreation: !!this.props.initialValue,
-		});
+		this.buffer = null;
 
-		if (this.props.dataType !== "struct") {
-			if (/\bbool\b/.test(this.props.dataType)) this.baseType = "uint";
-			else if (this.props.dataType.indexOf("f32") > -1) this.baseType = "float";
-			else if (this.props.dataType.indexOf("u32") > -1) this.baseType = "uint";
-			else if (this.props.dataType.indexOf("i32") > -1) this.baseType = "int";
-		}
+		try {
+			this.buffer = Shader.device.createBuffer({
+				size: this.sizeBytes,
+				usage: bufferUsage,
+				mappedAtCreation: !!this.props.initialValue,
+			});
 
-
-		if (this.props.initialValue) {
-			try {
-				if (this.props.dataType === "struct") {
-					// For structs, interpret the ArrayLike as a flattened representation
-					const buffer = this.serializeStructFromArray(this.props.initialValue, this.structFields!, this.sizeElements);
-					new Uint8Array(this.buffer.getMappedRange()).set(new Uint8Array(buffer));
-				} else if (this.needsSerialization()) {
-					new Uint8Array(this.buffer.getMappedRange()).set(new Uint8Array(this.serializeValues(this.props.initialValue)));
-				} else {
-					if (this.baseType == "float") {
-						new Float32Array(this.buffer.getMappedRange()).set(this.props.initialValue);
-					}
-					else if (this.baseType == "uint") {
-						new Uint32Array(this.buffer.getMappedRange()).set(this.props.initialValue);
-					}
-					else if (this.baseType == "int") {
-						new Int32Array(this.buffer.getMappedRange()).set(this.props.initialValue);
-					}
-				}
-			} catch (error) {
-				throw new Error(`Failed to initialize buffer with initial value: ${error instanceof Error ? error.message : 'Unknown error'}. Ensure the device is not lost and buffer constraints are met.`);
+			if (this.props.dataType !== "struct") {
+				if (/\bbool\b/.test(this.props.dataType)) this.baseType = "uint";
+				else if (this.props.dataType.indexOf("f32") > -1) this.baseType = "float";
+				else if (this.props.dataType.indexOf("u32") > -1) this.baseType = "uint";
+				else if (this.props.dataType.indexOf("i32") > -1) this.baseType = "int";
 			}
-			this.buffer.unmap();
+
+			if (this.props.initialValue) {
+				try {
+					if (this.props.dataType === "struct") {
+						// For structs, interpret the ArrayLike as a flattened representation
+						const buffer = this.serializeStructFromArray(this.props.initialValue, this.structFields!, this.sizeElements);
+						new Uint8Array(this.buffer.getMappedRange()).set(new Uint8Array(buffer));
+					} else if (this.needsSerialization()) {
+						new Uint8Array(this.buffer.getMappedRange()).set(new Uint8Array(this.serializeValues(this.props.initialValue)));
+					} else {
+						if (this.baseType == "float") {
+							new Float32Array(this.buffer.getMappedRange()).set(this.props.initialValue);
+						}
+						else if (this.baseType == "uint") {
+							new Uint32Array(this.buffer.getMappedRange()).set(this.props.initialValue);
+						}
+						else if (this.baseType == "int") {
+							new Int32Array(this.buffer.getMappedRange()).set(this.props.initialValue);
+						}
+					}
+				} catch (error) {
+					throw new Error(`Failed to initialize buffer with initial value: ${error instanceof Error ? error.message : 'Unknown error'}. Ensure the device is not lost and buffer constraints are met.`);
+				}
+				this.buffer.unmap();
+			}
+
+			// Subscribe only after construction succeeds so failed instances cannot leak listeners.
+			this._unsubscribeDeviceLost = Shader.onDeviceLost(() => {
+				this._deviceLost = true;
+				this._destroyStagingBuffer();
+			});
+		} catch (error) {
+			if (this.buffer) {
+				try {
+					this.buffer.destroy();
+				} catch {
+					// Device may already be lost; ignore destroy failures during construction cleanup.
+				}
+				this.buffer = null;
+			}
+			throw error;
 		}
 	}
 
@@ -891,8 +905,9 @@ export abstract class ShaderBuffer {
 				throw new Error(`Failed to map staging buffer for reading: ${error instanceof Error ? error.message : 'Unknown error'}. This may be due to a lost WebGPU device.`);
 			}
 
-			// Get the mapped range
-			const arrayBuffer = stagingBuffer.getMappedRange();
+			// Limit to the requested read size so a larger cached staging buffer
+			// does not decode stale bytes past this copy.
+			const arrayBuffer = stagingBuffer.getMappedRange(0, byteSize);
 
 			// Create the appropriate typed array based on the buffer type
 			let data: Float32Array | Uint32Array | Int32Array;

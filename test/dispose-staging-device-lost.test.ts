@@ -330,6 +330,118 @@ describe("PER-1839: ShaderBuffer staging reuse", () => {
 		await expect(pending).rejects.toThrow(/Failed to map staging buffer/);
 		expect(staging.unmap).toHaveBeenCalled();
 	});
+
+	it("large-then-small primitive reads return only the requested elements (no stale staging tail)", async () => {
+		const buffer = new StorageBuffer({ dataType: "array<f32>", size: 4, canCopySrc: true });
+
+		const full = buffer.read();
+		const staging = device._buffers.find(isMapReadStaging)!;
+		new Float32Array(staging._mapped!).set([1, 2, 3, 4]);
+		await expect(full).resolves.toEqual(new Float32Array([1, 2, 3, 4]));
+
+		// copyBufferToBuffer writes the requested slice at staging offset 0;
+		// leave a stale tail so decoding the whole staging would return extra values.
+		const partial = buffer.read(1, 1);
+		new Float32Array(staging._mapped!).set([20, 2, 3, 4]);
+		await expect(partial).resolves.toEqual(new Float32Array([20]));
+		expect(staging.getMappedRange).toHaveBeenLastCalledWith(0, 4);
+	});
+
+	it("large-then-small struct-array reads return only the requested structs", async () => {
+		const buffer = new StorageBuffer({
+			dataType: "struct",
+			structName: "Pair",
+			size: 2,
+			canCopySrc: true,
+			fields: [
+				{ name: "a", dataType: "f32" },
+				{ name: "b", dataType: "f32" },
+			],
+		});
+
+		const full = buffer.read();
+		const staging = device._buffers.find(isMapReadStaging)!;
+		const fullView = new DataView(staging._mapped!);
+		fullView.setFloat32(0, 1, true);
+		fullView.setFloat32(4, 2, true);
+		fullView.setFloat32(8, 3, true);
+		fullView.setFloat32(12, 4, true);
+		await expect(full).resolves.toEqual(new Float32Array([1, 2, 3, 4]));
+
+		const partial = buffer.read(1, 1);
+		const partialView = new DataView(staging._mapped!);
+		// Copied struct lands at staging offset 0; stale second struct remains past byteSize.
+		partialView.setFloat32(0, 30, true);
+		partialView.setFloat32(4, 40, true);
+		partialView.setFloat32(8, 99, true);
+		partialView.setFloat32(12, 99, true);
+		await expect(partial).resolves.toEqual(new Float32Array([30, 40]));
+		expect(staging.getMappedRange).toHaveBeenLastCalledWith(0, 8);
+	});
+});
+
+describe("PER-1839: constructor failure cleanup", () => {
+	let device: MockDevice;
+
+	beforeEach(async () => {
+		device = await setupShaderWithMockDevice();
+		vi.stubGlobal("performance", { now: () => 1000 });
+	});
+
+	afterEach(() => {
+		Shader.resetForTests();
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	it("ShaderBuffer constructor failure destroys the GPU buffer and does not retain a device-lost listener", () => {
+		const listenersBefore = Shader.deviceLostListenerCountForTests();
+		const buffersBefore = device._buffers.length;
+
+		expect(() => new UniformBuffer({
+			dataType: "f32",
+			initialValue: [1, 2],
+		})).toThrow(/Failed to initialize buffer/);
+
+		expect(Shader.deviceLostListenerCountForTests()).toBe(listenersBefore);
+		const created = device._buffers[buffersBefore];
+		expect(created).toBeTruthy();
+		expect(created.destroy).toHaveBeenCalledOnce();
+	});
+
+	it("ComputeShader cleans up owned buffers when pipeline setup throws", () => {
+		const listenersBefore = Shader.deviceLostListenerCountForTests();
+		device.createComputePipeline.mockImplementationOnce(() => {
+			throw new Error("pipeline boom");
+		});
+
+		expect(() => new ComputeShader({
+			code: "@compute @workgroup_size(1) fn main() {}",
+			workgroupCount: [1, 1, 1],
+			bindingLayouts: [],
+		})).toThrow(/pipeline boom/);
+
+		expect(Shader.deviceLostListenerCountForTests()).toBe(listenersBefore);
+		const destroyedOwned = device._buffers.filter((b) => b.destroy.mock.calls.length > 0);
+		expect(destroyedOwned.length).toBeGreaterThanOrEqual(2);
+	});
+
+	it("RenderShader2d cleans up owned size/builtin buffers when pipeline setup throws", () => {
+		const listenersBefore = Shader.deviceLostListenerCountForTests();
+		device.createRenderPipeline.mockImplementationOnce(() => {
+			throw new Error("render pipeline boom");
+		});
+
+		expect(() => new RenderShader2d({
+			code: "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",
+			canvas: createMockCanvas(),
+			bindingLayouts: [],
+		})).toThrow(/render pipeline boom/);
+
+		expect(Shader.deviceLostListenerCountForTests()).toBe(listenersBefore);
+		const destroyedOwned = device._buffers.filter((b) => b.destroy.mock.calls.length > 0);
+		expect(destroyedOwned.length).toBeGreaterThanOrEqual(4);
+	});
 });
 
 describe("PER-1839: device-lost recovery", () => {
