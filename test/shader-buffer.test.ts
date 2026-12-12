@@ -253,6 +253,28 @@ describe("ShaderBuffer", () => {
 			return captured!;
 		}
 
+		it("pads array vectors and matrices on initialization and write", () => {
+			const bytes = captureMappedBytes(() => new StorageBuffer({
+				dataType: "array<vec3<f32>>", size: 2, initialValue: [1, 2, 3, 4, 5, 6],
+			}));
+			expect(Array.from(new Float32Array(bytes.buffer))).toEqual([1, 2, 3, 0, 4, 5, 6, 0]);
+			const matrix = new UniformBuffer({ dataType: "mat3x3<f32>", canCopyDst: true });
+			matrix.write(new Float32Array([1, 2, 3, 4, 5, 6, 7, 8, 9]));
+			const written = device.queue.writeBuffer.mock.calls[0][2] as ArrayBuffer;
+			expect(Array.from(new Float32Array(written))).toEqual([1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0]);
+		});
+
+		it("uploads bool arrays as u32 values", () => {
+			let buffer: StorageBuffer;
+			const bytes = captureMappedBytes(() => { buffer = new StorageBuffer({
+				dataType: "array<bool>", size: 2, initialValue: [1, 0], canCopyDst: true,
+			}); });
+			expect(buffer!.baseType).toBe("uint");
+			expect(Array.from(new Uint32Array(bytes.buffer))).toEqual([1, 0]);
+			buffer!.write(new Float32Array([0, 1]));
+			expect(Array.from(new Uint32Array(device.queue.writeBuffer.mock.calls[0][2] as ArrayBuffer))).toEqual([0, 1]);
+		});
+
 		it("allocates size * structStride for struct arrays", () => {
 			const buffer = new StorageBuffer({
 				dataType: "struct",

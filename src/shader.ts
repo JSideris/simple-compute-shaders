@@ -383,12 +383,17 @@ export abstract class Shader {
 						if (dataType === "struct") {
 							// Instead of using struct as the data type, we use the name of the struct.
 							dataType = bg[b].binding?.structName;
+							if (dataType && bg[b].binding.sizeElements > 1) {
+								dataType = `array<${dataType}, ${bg[b].binding.sizeElements}>`;
+							}
 						}
 
 						if (!dataType) {
 							console.warn(`No data type found for binding ${originalName}.`);
 							continue;
 						}
+
+						if (bg[b].binding.dataType !== "struct") dataType = dataType.replace(/\bbool\b/g, "u32");
 
 						let type = bg[b].type;
 						let newBinding = `@group(${bl}) @binding(${b}) ${type == "var" ? "var" : `var<${type == "read-only-storage" ? "storage, read" : type == "storage" ? "storage, read_write" : type == "write-only-texture" ? "storage, read_write" : "uniform"}>`} ${nameToUse}: ${dataType};\r\n`;

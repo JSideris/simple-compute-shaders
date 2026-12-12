@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Shader } from "../src/shader";
-import { UniformBuffer } from "../src/shader-buffer";
+import { StorageBuffer, UniformBuffer } from "../src/shader-buffer";
 import ComputeShader from "../src/compute-shader";
 import { setupShaderWithMockDevice, type MockDevice } from "./webgpu-mock";
 
@@ -117,6 +117,26 @@ describe("Shader", () => {
 					useExecutionCountBuffer: false,
 				})
 		).toThrow(/baseType mismatch/);
+	});
+
+	it("generates struct array and host-shareable bool binding types", () => {
+		const structs = new StorageBuffer({ dataType: "struct", structName: "Item", size: 2, fields: [{ name: "x", dataType: "f32" }] });
+		const flag = new UniformBuffer({ dataType: "bool" });
+		const flags = new StorageBuffer({ dataType: "array<bool>", size: 2 });
+		new ComputeShader({
+			code: "struct Item { x: f32 }\n@compute @workgroup_size(1) fn main() {}",
+			workgroupCount: [1, 1, 1],
+			bindingLayouts: [{ default: [
+				{ type: "storage", name: "values", binding: structs },
+				{ type: "uniform", name: "flag", binding: flag },
+				{ type: "storage", name: "flags", binding: flags },
+			] }],
+			useTimeBuffer: false, useExecutionCountBuffer: false,
+		});
+		const code = device.createShaderModule.mock.calls[0][0].code;
+		expect(code).toContain("values: array<Item, 2>;");
+		expect(code).toContain("flag: u32;");
+		expect(code).toContain("flags: array<u32>;");
 	});
 
 	it("injects binding prelude and obfuscated names into shader code", () => {

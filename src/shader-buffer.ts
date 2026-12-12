@@ -259,7 +259,7 @@ export abstract class ShaderBuffer {
 		});
 
 		if (props.dataType !== "struct") {
-			if (props.dataType === "bool") this.baseType = "uint";
+			if (/\bbool\b/.test(props.dataType)) this.baseType = "uint";
 			else if (props.dataType.indexOf("f32") > -1) this.baseType = "float";
 			else if (props.dataType.indexOf("u32") > -1) this.baseType = "uint";
 			else if (props.dataType.indexOf("i32") > -1) this.baseType = "int";
@@ -272,6 +272,8 @@ export abstract class ShaderBuffer {
 					// For structs, interpret the ArrayLike as a flattened representation
 					const buffer = this.serializeStructFromArray(props.initialValue, this.structFields!, this.sizeElements);
 					new Uint8Array(this.buffer.getMappedRange()).set(new Uint8Array(buffer));
+				} else if (this.needsSerialization()) {
+					new Uint8Array(this.buffer.getMappedRange()).set(new Uint8Array(this.serializeValues(props.initialValue)));
 				} else {
 					if (this.baseType == "float") {
 						new Float32Array(this.buffer.getMappedRange()).set(props.initialValue);
@@ -288,6 +290,25 @@ export abstract class ShaderBuffer {
 			}
 			this.buffer.unmap();
 		}
+	}
+
+	private needsSerialization(): boolean {
+		const type = this.dataType.match(/^array<(.+)>$/)?.[1] ?? this.dataType;
+		return /\bbool\b/.test(type) || !!parseMatrixType(type) ||
+			(this.dataType.startsWith("array<") && getTypeStride(type) !== this.getFieldElementCount(type) * 4);
+	}
+
+	private serializeValues(data: ArrayLike<number>): ArrayBuffer {
+		const type = this.dataType.match(/^array<(.+)>$/)?.[1] ?? this.dataType;
+		const components = this.getFieldElementCount(type);
+		const stride = this.dataType.startsWith("array<") ? getTypeStride(type) : getTypeSize(type);
+		const values = Array.from(data);
+		const buffer = new ArrayBuffer(Math.ceil(values.length / components) * stride);
+		const view = new DataView(buffer);
+		for (let i = 0; i < values.length; i += components) {
+			this.writeFieldToBuffer(view, i / components * stride, type, values.slice(i, i + components));
+		}
+		return buffer;
 	}
 
 	private getStructStride(): number {
@@ -354,7 +375,7 @@ export abstract class ShaderBuffer {
 	}
 
 	private writeScalar(view: DataView, offset: number, type: string, value: number) {
-		if (type === "bool") {
+		if (/\bbool\b/.test(type)) {
 			view.setUint32(offset, value ? 1 : 0, true);
 		} else if (type.includes("u32") || type.startsWith("atomic<u32>")) {
 			view.setUint32(offset, value, true);
@@ -366,7 +387,7 @@ export abstract class ShaderBuffer {
 	}
 
 	private readScalar(view: DataView, offset: number, type: string): number {
-		if (type === "bool") {
+		if (/\bbool\b/.test(type)) {
 			return view.getUint32(offset, true);
 		}
 		if (type.includes("u32") || type.startsWith("atomic<u32>")) {
@@ -420,7 +441,7 @@ export abstract class ShaderBuffer {
 				this.collectFieldBaseTypes(field.fields, out);
 				continue;
 			}
-			if (field.dataType === "bool" || field.dataType.includes("u32")) out.add("uint");
+			if (/\bbool\b/.test(field.dataType) || field.dataType.includes("u32")) out.add("uint");
 			else if (field.dataType.includes("f32")) out.add("float");
 			else if (field.dataType.includes("i32")) out.add("int");
 			else out.add("unknown");
@@ -467,7 +488,7 @@ export abstract class ShaderBuffer {
 		}
 
 		const offsetBytes = offset * this.sizeBytes / this.sizeElements;
-		Shader.device.queue.writeBuffer(this.buffer, offsetBytes, value as BufferSource);
+		Shader.device.queue.writeBuffer(this.buffer, offsetBytes, this.needsSerialization() ? this.serializeValues(value) : value as BufferSource);
 	}
 
 	// /**
