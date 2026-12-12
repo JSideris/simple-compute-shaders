@@ -23,6 +23,7 @@ import type {
 	SamplerProps,
 	PingPongTexturePairProps,
 	TextureBindingRole,
+	ShaderTextureRenderViewMeta,
 	ShaderBindingResource,
 	WgslTexture,
 	WgslSampler,
@@ -43,6 +44,7 @@ type _TexturePropsIsNotAny = AssertFalse<IsAny<TextureProps>>;
 type _SamplerPropsIsNotAny = AssertFalse<IsAny<SamplerProps>>;
 type _PingPongTexturePairPropsIsNotAny = AssertFalse<IsAny<PingPongTexturePairProps>>;
 type _TextureBindingRoleIsNotAny = AssertFalse<IsAny<TextureBindingRole>>;
+type _ShaderTextureRenderViewMetaIsNotAny = AssertFalse<IsAny<ShaderTextureRenderViewMeta>>;
 type _ShaderBindingResourceIsNotAny = AssertFalse<IsAny<ShaderBindingResource>>;
 type _WgslTextureIsNotAny = AssertFalse<IsAny<WgslTexture>>;
 type _WgslSamplerIsNotAny = AssertFalse<IsAny<WgslSampler>>;
@@ -106,6 +108,11 @@ const pingPongOk: PingPongTexturePairProps = {
 };
 
 const roleOk: TextureBindingRole = "storage";
+const renderViewMetaOk: ShaderTextureRenderViewMeta = {
+	mipLevel: 0,
+	baseArrayLayer: 0,
+	texture: null as unknown as ShaderTexture,
+};
 const resourceOk: ShaderBindingResource = null as unknown as ShaderBindingResource;
 
 const bindingOk: BindingDef = {
@@ -124,6 +131,7 @@ void textureOk;
 void samplerOk;
 void pingPongOk;
 void roleOk;
+void renderViewMetaOk;
 void resourceOk;
 void bindingOk;
 void ShaderCompilationError;

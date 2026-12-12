@@ -360,6 +360,72 @@ describe("RenderShader2d offscreen targets (PER-1847)", () => {
 			expect(Array.from(widthWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([1]);
 			expect(Array.from(heightWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([1]);
 		});
+
+		it("infers mip size uniforms from createRenderView metadata when only view is passed", () => {
+			const target = createRenderTarget({ width: 32, height: 32, mipLevelCount: 3 });
+			const shader = new RenderShader2d({
+				code: FRAGMENT,
+				target,
+				bindingLayouts: [],
+				useTimeBuffer: false,
+				useExecutionCountBuffer: false,
+			});
+			const widthWrite = vi.spyOn(shader.widthBuffer!, "write");
+			const heightWrite = vi.spyOn(shader.heightBuffer!, "write");
+
+			const mip2View = target.createRenderView({ mipLevel: 2 });
+			shader.pass({ view: mip2View });
+			expect(device._lastRenderPassDescriptor?.colorAttachments?.[0]?.view).toBe(mip2View);
+			expect(Array.from(widthWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([8]);
+			expect(Array.from(heightWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([8]);
+
+			const mip0View = target.createRenderView({ mipLevel: 0 });
+			shader.pass({ view: mip0View });
+			expect(device._lastRenderPassDescriptor?.colorAttachments?.[0]?.view).toBe(mip0View);
+			expect(Array.from(widthWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([32]);
+			expect(Array.from(heightWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([32]);
+		});
+
+		it("uses explicit mipLevel for size uniforms with a raw external GPUTextureView", () => {
+			const target = createRenderTarget({ width: 32, height: 32, mipLevelCount: 3 });
+			const shader = new RenderShader2d({
+				code: FRAGMENT,
+				target,
+				bindingLayouts: [],
+				useTimeBuffer: false,
+				useExecutionCountBuffer: false,
+			});
+			const widthWrite = vi.spyOn(shader.widthBuffer!, "write");
+			const heightWrite = vi.spyOn(shader.heightBuffer!, "write");
+
+			// External view — not created via createRenderView, so no metadata.
+			const rawView = target.texture!.createView({
+				baseMipLevel: 2,
+				mipLevelCount: 1,
+			});
+
+			shader.pass({ view: rawView });
+			expect(Array.from(widthWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([32]);
+			expect(Array.from(heightWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([32]);
+
+			shader.pass({ view: rawView, mipLevel: 2 });
+			expect(Array.from(widthWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([8]);
+			expect(Array.from(heightWrite.mock.calls.at(-1)![0] as Float32Array)).toEqual([8]);
+		});
+
+		it("rejects mismatched mipLevel when paired with a createRenderView view", () => {
+			const target = createRenderTarget({ width: 32, height: 32, mipLevelCount: 3 });
+			const shader = new RenderShader2d({
+				code: FRAGMENT,
+				target,
+				bindingLayouts: [],
+				sizeBufferStyle: "none",
+				useTimeBuffer: false,
+				useExecutionCountBuffer: false,
+			});
+			const view = target.createRenderView({ mipLevel: 2 });
+			expect(() => shader.pass({ view, mipLevel: 1 })).toThrow(/mipLevel/i);
+		});
 	});
 
 	describe("multi-pass texture workflows", () => {

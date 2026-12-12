@@ -111,6 +111,15 @@ function cloneTextureProps(props: TextureProps): TextureProps {
 	return { ...props };
 }
 
+/** Metadata for views created by {@link ShaderTexture.createRenderView}. */
+export type ShaderTextureRenderViewMeta = {
+	mipLevel: number;
+	baseArrayLayer: number;
+	texture: ShaderTexture;
+};
+
+const renderViewMetaByView = new WeakMap<GPUTextureView, ShaderTextureRenderViewMeta>();
+
 function alignBytesPerRow(bytesPerRow: number): number {
 	return Math.ceil(bytesPerRow / 256) * 256;
 }
@@ -594,9 +603,22 @@ export class ShaderTexture {
 	}
 
 	/**
+	 * Look up mip/layer metadata for a view created by
+	 * {@link ShaderTexture.createRenderView}. Returns `undefined` for raw
+	 * `GPUTextureView`s created outside this helper.
+	 */
+	static getRenderViewMeta(view: GPUTextureView): ShaderTextureRenderViewMeta | undefined {
+		return renderViewMetaByView.get(view);
+	}
+
+	/**
 	 * Create a single-mip (and optionally single-layer) texture view suitable
 	 * as a render-pass color attachment. Prefer this over {@link view} when
 	 * `mipLevelCount > 1` or when targeting a specific array layer.
+	 *
+	 * Views created here retain internal mip metadata so
+	 * {@link import("./render-shader-2d").default.pass | RenderShader2d.pass}
+	 * can size canvas uniforms correctly when only `view` is supplied.
 	 */
 	createRenderView(options?: {
 		mipLevel?: number;
@@ -630,7 +652,7 @@ export class ShaderTexture {
 				? (viewDimension === "3d" ? "3d" : "2d-array")
 				: "2d";
 
-		return this.texture!.createView({
+		const view = this.texture!.createView({
 			label: this.label ? `${this.label}:render` : undefined,
 			dimension,
 			baseMipLevel: mipLevel,
@@ -638,6 +660,12 @@ export class ShaderTexture {
 			baseArrayLayer,
 			arrayLayerCount,
 		});
+		renderViewMetaByView.set(view, {
+			mipLevel,
+			baseArrayLayer,
+			texture: this,
+		});
+		return view;
 	}
 
 	/**

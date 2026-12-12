@@ -51,11 +51,26 @@ export type RenderPassOptions = {
 	/**
 	 * Explicit color-attachment view. When omitted, uses `target.view` or a
 	 * single-mip {@link ShaderTexture.createRenderView} when needed.
+	 *
+	 * Views from {@link ShaderTexture.createRenderView} carry mip metadata so
+	 * size uniforms match the view's mip even when `mipLevel` is omitted.
+	 * Raw external `GPUTextureView`s have no metadata — pass `mipLevel` to
+	 * size uniforms for non-base mips (defaults to 0).
 	 */
 	view?: GPUTextureView;
-	/** Mip level for the auto-created render view (ignored when `view` is set). */
+	/**
+	 * Mip level used for size uniforms (`canvas_width` / `canvas_height` /
+	 * `canvas_size`) and for auto-created attachment views when `view` is
+	 * omitted.
+	 *
+	 * - With `view` from {@link ShaderTexture.createRenderView}: optional; when
+	 *   omitted, the tracked createRenderView mip is used. When provided, must
+	 *   match that tracked mip.
+	 * - With a raw external `view`: optional; defaults to `0` for size uniforms.
+	 * - Without `view`: selects the auto-created render view mip (default `0`).
+	 */
 	mipLevel?: number;
-	/** Base array layer for the auto-created render view. */
+	/** Base array layer for the auto-created render view (ignored when `view` is set). */
 	baseArrayLayer?: number;
 };
 
@@ -364,7 +379,7 @@ export default class RenderShader2d extends Shader{
 		let width: number;
 		let height: number;
 		if (target) {
-			const mipLevel = props?.mipLevel ?? 0;
+			const mipLevel = this._resolvePassMipLevel(target, props);
 			const extent = target.getMipExtent(mipLevel);
 			width = extent.width;
 			height = extent.height;
@@ -490,6 +505,35 @@ export default class RenderShader2d extends Shader{
 			return Number(gpu.sampleCount);
 		}
 		return target.sampleCount;
+	}
+
+	/**
+	 * Resolve the mip level that drives size uniforms (and auto views).
+	 * Prefers explicit `mipLevel`, then createRenderView metadata, else 0.
+	 */
+	private _resolvePassMipLevel(target: ShaderTexture, props?: RenderPassOptions): number {
+		const tracked = props?.view ? ShaderTexture.getRenderViewMeta(props.view) : undefined;
+
+		if (props?.mipLevel !== undefined) {
+			const mipLevel = props.mipLevel;
+			if (!Number.isInteger(mipLevel) || mipLevel < 0 || mipLevel >= target.mipLevelCount) {
+				throw new Error(
+					`Render pass mipLevel must be in [0, ${target.mipLevelCount - 1}], got ${mipLevel}.`
+				);
+			}
+			if (tracked && tracked.mipLevel !== mipLevel) {
+				throw new Error(
+					`Render pass mipLevel ${mipLevel} does not match createRenderView mipLevel ${tracked.mipLevel}.`
+				);
+			}
+			return mipLevel;
+		}
+
+		if (tracked) {
+			return tracked.mipLevel;
+		}
+
+		return 0;
 	}
 
 	private _resolveTargetView(

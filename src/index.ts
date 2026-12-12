@@ -31,6 +31,7 @@ export type {
 	StorageTextureAccess,
 	GpuStorageTextureAccess,
 	TextureBindingRole,
+	ShaderTextureRenderViewMeta,
 } from './shader-texture';
 export type { PingPongTexturePairProps } from './ping-pong-texture-pair';
 export type { SamplerProps } from './shader-sampler';
