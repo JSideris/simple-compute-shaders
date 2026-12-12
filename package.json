@@ -19,7 +19,8 @@
   "scripts": {
     "build:esnext": "tsc",
     "build:cjs": "tsc --project tsconfig-cjs.json",
-    "build": "npm run build:esnext && npm run build:cjs",
+    "typecheck:consumer": "node scripts/typecheck-consumer.mjs",
+    "build": "npm run build:esnext && npm run build:cjs && npm run typecheck:consumer",
     "examples": "npm --prefix examples/gallery run dev",
     "beta": "npm run build && npm publish --tag beta"
   },

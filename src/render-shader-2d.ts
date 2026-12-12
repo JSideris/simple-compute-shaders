@@ -20,7 +20,7 @@ fn main(
 }
 `
 
-type RenderShader2dProps = BaseShaderProps & {
+export type RenderShader2dProps = BaseShaderProps & {
 	canvas: HTMLCanvasElement;
 	// blendMode?: 0
 } & (

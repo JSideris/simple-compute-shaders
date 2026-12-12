@@ -2,7 +2,7 @@ import { Shader } from "./shader";
 import { UniformBuffer } from "./shader-buffer";
 import type { BaseShaderProps, BindingGroupDef } from "./shader-types";
 
-type ComputeShaderProps = BaseShaderProps & {
+export type ComputeShaderProps = BaseShaderProps & {
 	workgroupCount: [number, number, number] | [number, number];
 }
 
