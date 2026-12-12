@@ -20,9 +20,13 @@ export default class ComputeShader extends Shader{
 		};
 		this._shaderLabel = props.label ?? "ComputeShader";
 
-		this._appendBuiltinUniformLayout();
-
-		super._setupShader(GPUShaderStage.COMPUTE);
+		try {
+			this._appendBuiltinUniformLayout();
+			super._setupShader(GPUShaderStage.COMPUTE);
+		} catch (error) {
+			this.dispose();
+			throw error;
+		}
 
 		if (this.props.workgroupCount.some(count => count === 0)) {
 			console.warn("ComputeShader initialized with a workgroup count of 0 in one or more dimensions. Dispatches will be skipped to prevent GPU crashes.");
@@ -32,7 +36,7 @@ export default class ComputeShader extends Shader{
 	dispatch(props?: {
 		bindGroups?: Record<number, string>
 	}) {
-		this._throwIfFailed();
+		this._throwIfUnusable();
 
 		if (this.props.workgroupCount.some(count => count === 0)) {
 			return;

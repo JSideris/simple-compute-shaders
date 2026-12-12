@@ -90,9 +90,13 @@ export function createMockDevice(): MockDevice {
 				usage,
 				label,
 				_mapped: mapped,
-				getMappedRange: vi.fn(() => {
+				getMappedRange: vi.fn((offset = 0, size?: number) => {
 					if (!buffer._mapped) throw new Error("Buffer is not mapped");
-					return buffer._mapped;
+					if (offset === 0 && (size === undefined || size === buffer._mapped.byteLength)) {
+						return buffer._mapped;
+					}
+					const end = size === undefined ? buffer._mapped.byteLength : offset + size;
+					return buffer._mapped.slice(offset, end);
 				}),
 				unmap: vi.fn(() => {
 					buffer._mapped = null;

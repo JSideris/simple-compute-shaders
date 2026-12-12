@@ -450,10 +450,18 @@ export abstract class ShaderBuffer {
 	/** True when this buffer uses WGSL uniform address-space layout rules. */
 	uniformLayout: boolean = false;
 
+	private _stagingBuffer: GPUBuffer | null = null;
+	private _stagingSize = 0;
+	private _stagingInUse = false;
+	private _owningDevice: GPUDevice;
+	private _deviceLost = false;
+	private _unsubscribeDeviceLost: (() => void) | null = null;
+
 	constructor(mainUsage: number, props: BufferProps) {
 
 		if(!Shader.isInitialized) throw new Error("Call `Shader.initialize()` before creating buffers.");
 
+		this._owningDevice = Shader.device;
 		this.props = cloneBufferProps(props);
 
 		let bufferUsage = mainUsage;
@@ -484,43 +492,62 @@ export abstract class ShaderBuffer {
 			uniform: this.uniformLayout,
 		});
 
-		this.buffer = Shader.device.createBuffer({
-			size: this.sizeBytes,
-			usage: bufferUsage,
-			mappedAtCreation: !!this.props.initialValue,
-		});
+		this.buffer = null;
 
-		if (this.props.dataType !== "struct") {
-			if (/\bbool\b/.test(this.props.dataType)) this.baseType = "uint";
-			else if (this.props.dataType.indexOf("f32") > -1) this.baseType = "float";
-			else if (this.props.dataType.indexOf("u32") > -1) this.baseType = "uint";
-			else if (this.props.dataType.indexOf("i32") > -1) this.baseType = "int";
-		}
+		try {
+			this.buffer = Shader.device.createBuffer({
+				size: this.sizeBytes,
+				usage: bufferUsage,
+				mappedAtCreation: !!this.props.initialValue,
+			});
 
-
-		if (this.props.initialValue) {
-			try {
-				if (this.props.dataType === "struct") {
-					// For structs, interpret the ArrayLike as a flattened representation
-					const buffer = this.serializeStructFromArray(this.props.initialValue, this.structFields!, this.sizeElements);
-					new Uint8Array(this.buffer.getMappedRange()).set(new Uint8Array(buffer));
-				} else if (this.needsSerialization()) {
-					new Uint8Array(this.buffer.getMappedRange()).set(new Uint8Array(this.serializeValues(this.props.initialValue)));
-				} else {
-					if (this.baseType == "float") {
-						new Float32Array(this.buffer.getMappedRange()).set(this.props.initialValue);
-					}
-					else if (this.baseType == "uint") {
-						new Uint32Array(this.buffer.getMappedRange()).set(this.props.initialValue);
-					}
-					else if (this.baseType == "int") {
-						new Int32Array(this.buffer.getMappedRange()).set(this.props.initialValue);
-					}
-				}
-			} catch (error) {
-				throw new Error(`Failed to initialize buffer with initial value: ${error instanceof Error ? error.message : 'Unknown error'}. Ensure the device is not lost and buffer constraints are met.`);
+			if (this.props.dataType !== "struct") {
+				if (/\bbool\b/.test(this.props.dataType)) this.baseType = "uint";
+				else if (this.props.dataType.indexOf("f32") > -1) this.baseType = "float";
+				else if (this.props.dataType.indexOf("u32") > -1) this.baseType = "uint";
+				else if (this.props.dataType.indexOf("i32") > -1) this.baseType = "int";
 			}
-			this.buffer.unmap();
+
+			if (this.props.initialValue) {
+				try {
+					if (this.props.dataType === "struct") {
+						// For structs, interpret the ArrayLike as a flattened representation
+						const buffer = this.serializeStructFromArray(this.props.initialValue, this.structFields!, this.sizeElements);
+						new Uint8Array(this.buffer.getMappedRange()).set(new Uint8Array(buffer));
+					} else if (this.needsSerialization()) {
+						new Uint8Array(this.buffer.getMappedRange()).set(new Uint8Array(this.serializeValues(this.props.initialValue)));
+					} else {
+						if (this.baseType == "float") {
+							new Float32Array(this.buffer.getMappedRange()).set(this.props.initialValue);
+						}
+						else if (this.baseType == "uint") {
+							new Uint32Array(this.buffer.getMappedRange()).set(this.props.initialValue);
+						}
+						else if (this.baseType == "int") {
+							new Int32Array(this.buffer.getMappedRange()).set(this.props.initialValue);
+						}
+					}
+				} catch (error) {
+					throw new Error(`Failed to initialize buffer with initial value: ${error instanceof Error ? error.message : 'Unknown error'}. Ensure the device is not lost and buffer constraints are met.`);
+				}
+				this.buffer.unmap();
+			}
+
+			// Subscribe only after construction succeeds so failed instances cannot leak listeners.
+			this._unsubscribeDeviceLost = Shader.onDeviceLost(() => {
+				this._deviceLost = true;
+				this._destroyStagingBuffer();
+			});
+		} catch (error) {
+			if (this.buffer) {
+				try {
+					this.buffer.destroy();
+				} catch {
+					// Device may already be lost; ignore destroy failures during construction cleanup.
+				}
+				this.buffer = null;
+			}
+			throw error;
 		}
 	}
 
@@ -728,9 +755,64 @@ export abstract class ShaderBuffer {
 	 * @param {Float32Array | Uint32Array | Int32Array} value - The data to be written to the buffer.
 	 * @param {number} [offset=0] - The offset in elements from the start of the buffer where the data should be written.
 	 */
+	private _assertUsable(): void {
+		if (!this.buffer) {
+			throw new Error("Buffer has been disposed.");
+		}
+		if (this._deviceLost || !Shader.isInitialized || Shader.device !== this._owningDevice) {
+			throw new Error(
+				"WebGPU device was lost. Recreate this buffer after calling Shader.initialize()."
+			);
+		}
+	}
+
+	private _destroyStagingBuffer(): void {
+		if (this._stagingBuffer) {
+			try {
+				this._stagingBuffer.destroy();
+			} catch {
+				// Device may already be lost; ignore destroy failures.
+			}
+			this._stagingBuffer = null;
+			this._stagingSize = 0;
+		}
+		this._stagingInUse = false;
+	}
+
+	/**
+	 * Acquires a staging buffer for a read. Reuses a cached buffer when possible;
+	 * allocates a temporary buffer when the cache is busy (mapped / in-flight).
+	 */
+	private _acquireStagingBuffer(byteSize: number): { buffer: GPUBuffer; temporary: boolean } {
+		if (this._stagingInUse) {
+			return {
+				buffer: Shader.device.createBuffer({
+					size: byteSize,
+					usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+				}),
+				temporary: true,
+			};
+		}
+
+		if (!this._stagingBuffer || this._stagingSize < byteSize) {
+			if (this._stagingBuffer) {
+				this._stagingBuffer.destroy();
+			}
+			this._stagingBuffer = Shader.device.createBuffer({
+				size: byteSize,
+				usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+			});
+			this._stagingSize = byteSize;
+		}
+
+		this._stagingInUse = true;
+		return { buffer: this._stagingBuffer!, temporary: false };
+	}
+
 	write(value: Float32Array | Uint32Array | Int32Array, offset = 0) {
 		if (!this.props.canCopyDst) throw new Error("Buffer is not writable. Set `canCopyDst` to `true` in the buffer props.");
-		if (!this.buffer) throw new Error("Buffer has been disposed.");
+		this._assertUsable();
+		const gpuBuffer = this.buffer!;
 
 		if (this.dataType === "struct") {
 			const elementsPerStruct = this.getFieldElementCount("struct", this.structFields);
@@ -745,12 +827,12 @@ export abstract class ShaderBuffer {
 			const count = value.length / elementsPerStruct;
 			const serialized = this.serializeStructFromArray(value, this.structFields!, count);
 			const offsetBytes = offset * this.getStructStride();
-			Shader.device.queue.writeBuffer(this.buffer, offsetBytes, serialized);
+			Shader.device.queue.writeBuffer(gpuBuffer, offsetBytes, serialized);
 			return;
 		}
 
 		const offsetBytes = offset * this.sizeBytes / this.sizeElements;
-		Shader.device.queue.writeBuffer(this.buffer, offsetBytes, this.needsSerialization() ? this.serializeValues(value) : value as BufferSource);
+		Shader.device.queue.writeBuffer(gpuBuffer, offsetBytes, this.needsSerialization() ? this.serializeValues(value) : value as BufferSource);
 	}
 
 	// /**
@@ -791,9 +873,7 @@ export abstract class ShaderBuffer {
 		if (!this.props.canCopySrc) {
 			throw new Error("Buffer is not readable. Set `canCopySrc` to `true` in the buffer props.");
 		}
-		if (!this.buffer) {
-			throw new Error("Buffer has been disposed.");
-		}
+		this._assertUsable();
 
 		const elementCount = length ?? Math.max(0, this.sizeElements - offset);
 		if (elementCount === 0) {
@@ -805,59 +885,67 @@ export abstract class ShaderBuffer {
 		const byteSize = elementCount * this.sizeBytes / this.sizeElements;
 		const offsetBytes = offset * this.sizeBytes / this.sizeElements;
 
-		// Create a staging buffer to copy data to
-		const stagingBuffer = Shader.device.createBuffer({
-			size: byteSize,
-			usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
-		});
+		const gpuBuffer = this.buffer!;
+		const { buffer: stagingBuffer, temporary } = this._acquireStagingBuffer(byteSize);
+		let mapAttempted = false;
 
-		// Create a command encoder to record the copy command
-		const commandEncoder = Shader.device.createCommandEncoder();
-
-		// Copy from the source buffer to the staging buffer
-		commandEncoder.copyBufferToBuffer(this.buffer, offsetBytes, stagingBuffer, 0, byteSize);
-
-		// Submit the copy command to the GPU queue
-		const commandBuffer = commandEncoder.finish();
-		Shader.device.queue.submit([commandBuffer]);
-
-		// Map the staging buffer for reading
 		try {
-			await stagingBuffer.mapAsync(GPUMapMode.READ);
-		} catch (error) {
-			stagingBuffer.destroy();
-			throw new Error(`Failed to map staging buffer for reading: ${error instanceof Error ? error.message : 'Unknown error'}. This may be due to a lost WebGPU device.`);
+			// Create a command encoder to record the copy command
+			const commandEncoder = Shader.device.createCommandEncoder();
+
+			// Copy from the source buffer to the staging buffer
+			commandEncoder.copyBufferToBuffer(gpuBuffer, offsetBytes, stagingBuffer, 0, byteSize);
+
+			// Submit the copy command to the GPU queue
+			const commandBuffer = commandEncoder.finish();
+			Shader.device.queue.submit([commandBuffer]);
+
+			mapAttempted = true;
+			try {
+				await stagingBuffer.mapAsync(GPUMapMode.READ);
+			} catch (error) {
+				throw new Error(`Failed to map staging buffer for reading: ${error instanceof Error ? error.message : 'Unknown error'}. This may be due to a lost WebGPU device.`);
+			}
+
+			// Limit to the requested read size so a larger cached staging buffer
+			// does not decode stale bytes past this copy.
+			const arrayBuffer = stagingBuffer.getMappedRange(0, byteSize);
+
+			// Create the appropriate typed array based on the buffer type
+			let data: Float32Array | Uint32Array | Int32Array;
+			if (this.dataType === "struct") {
+				// For structs, return a flattened array representation
+				data = this.deserializeStructToArray(arrayBuffer, this.structFields!);
+			} else if (this.needsSerialization()) {
+				data = this.deserializeValues(arrayBuffer.slice(0));
+			} else if (this.baseType === "float") {
+				data = new Float32Array(new Float32Array(arrayBuffer));
+			}
+			else if (this.baseType === "uint") {
+				data = new Uint32Array(new Uint32Array(arrayBuffer));
+			}
+			else if (this.baseType === "int") {
+				data = new Int32Array(new Int32Array(arrayBuffer));
+			} else {
+				data = new Float32Array(new Float32Array(arrayBuffer));
+			}
+
+			return data;
+		} finally {
+			if (mapAttempted) {
+				try {
+					stagingBuffer.unmap();
+				} catch {
+					// mapAsync may have failed before the buffer was mapped.
+				}
+			}
+
+			if (temporary) {
+				stagingBuffer.destroy();
+			} else {
+				this._stagingInUse = false;
+			}
 		}
-
-		// Get the mapped range
-		const arrayBuffer = stagingBuffer.getMappedRange();
-
-		// Create the appropriate typed array based on the buffer type
-		let data: Float32Array | Uint32Array | Int32Array;
-		if (this.dataType === "struct") {
-			// For structs, return a flattened array representation
-			data = this.deserializeStructToArray(arrayBuffer, this.structFields!);
-		} else if (this.needsSerialization()) {
-			data = this.deserializeValues(arrayBuffer.slice(0));
-		} else if (this.baseType === "float") {
-			data = new Float32Array(new Float32Array(arrayBuffer));
-		}
-		else if (this.baseType === "uint") {
-			data = new Uint32Array(new Uint32Array(arrayBuffer));
-		}
-		else if (this.baseType === "int") {
-			data = new Int32Array(new Int32Array(arrayBuffer));
-		} else {
-			data = new Float32Array(new Float32Array(arrayBuffer));
-		}
-
-		// Unmap the buffer
-		stagingBuffer.unmap();
-
-		// Destroy the staging buffer to release GPU memory
-		stagingBuffer.destroy();
-
-		return data;
 	}
 
 	private deserializeStructToArray(buffer: ArrayBuffer, fields: StructField[]): Float32Array | Uint32Array | Int32Array {
@@ -978,11 +1066,25 @@ export abstract class ShaderBuffer {
 	// 	return data;
 	// }
 
-	dispose() {
+	/**
+	 * Destroys the primary GPU buffer and any cached staging buffer.
+	 * Idempotent.
+	 */
+	dispose(): void {
+		if (this._unsubscribeDeviceLost) {
+			this._unsubscribeDeviceLost();
+			this._unsubscribeDeviceLost = null;
+		}
+		this._destroyStagingBuffer();
 		if (this.buffer) {
 			this.buffer.destroy();
-			this.buffer = null; // Clear the reference for GC
+			this.buffer = null;
 		}
+	}
+
+	/** Alias for {@link ShaderBuffer.dispose}. */
+	destroy(): void {
+		this.dispose();
 	}
 
 	/**
