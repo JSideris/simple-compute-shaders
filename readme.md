@@ -432,7 +432,7 @@ import fragCode from "./frag.wgsl";
 
 ## Executing Shader Programs
 
-To run a render pass on a `RenderShader2d`, simply call `shader.pass()`. To dispatch a compute shader, call `shader.dispatch()`. Run renders inside of a `requestAnimationFrame` callback. Compute dispatches can be run any time and are syncronous. 
+To run a render pass on a `RenderShader2d`, simply call `shader.pass()`. Pass an optional `RenderPassOptions` object to render into an offscreen `ShaderTexture` (`target`), choose `loadOp` / `storeOp` / `clearValue`, or select bind groups. To dispatch a compute shader, call `shader.dispatch()`. Run renders inside of a `requestAnimationFrame` callback. Compute dispatches can be run any time and are syncronous. 
 
 ## Layout Configuration & Buffer Swapping
 
