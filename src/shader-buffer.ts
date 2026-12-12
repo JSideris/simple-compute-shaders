@@ -433,6 +433,11 @@ function cloneBufferProps(props: BufferProps): BufferProps {
 	return { ...props };
 }
 
+/**
+ * GPUBuffer wrapper with WGSL-aware sizing, struct serialization, and
+ * element-based {@link write} / {@link read} / {@link writeEncoded}.
+ * Prefer {@link StorageBuffer}, {@link UniformBuffer}, or {@link IndirectBuffer}.
+ */
 export abstract class ShaderBuffer {
 
 	buffer: GPUBuffer | null;
@@ -815,6 +820,13 @@ export abstract class ShaderBuffer {
 		return { buffer: this._stagingBuffer!, temporary: false };
 	}
 
+	/**
+	 * Synchronously write typed data via `queue.writeBuffer`.
+	 * Requires `canCopyDst: true`. For struct buffers, `value.length` must be a
+	 * multiple of the per-struct element count.
+	 * @param value Host-typed array to upload.
+	 * @param offset Element offset (struct index for struct buffers), not bytes.
+	 */
 	write(value: Float32Array | Uint32Array | Int32Array, offset = 0) {
 		if (!this.props.canCopyDst) throw new Error("Buffer is not writable. Set `canCopyDst` to `true` in the buffer props.");
 		this._assertUsable();
@@ -849,6 +861,9 @@ export abstract class ShaderBuffer {
 	 * per-pass values correct when multiple encodes share one encoder/submit:
 	 * each call gets its own staging buffer, so later writes cannot clobber
 	 * earlier GPU copies.
+	 * @param commandEncoder Encoder that will see the copy before later passes.
+	 * @param value Host-typed array to upload.
+	 * @param offset Element offset (struct index for struct buffers), not bytes.
 	 */
 	writeEncoded(
 		commandEncoder: GPUCommandEncoder,
@@ -1212,12 +1227,14 @@ export abstract class ShaderBuffer {
 	}
 }
 
+/** Read/write storage buffer (`GPUBufferUsage.STORAGE`). */
 export class StorageBuffer extends ShaderBuffer {
 	constructor(props: BufferProps) {
 		super(GPUBufferUsage.STORAGE, props);
 	}
 }
 
+/** Small constant buffer (`GPUBufferUsage.UNIFORM`). */
 export class UniformBuffer extends ShaderBuffer {
 	constructor(props: BufferProps) {
 		super(GPUBufferUsage.UNIFORM, props);
@@ -1238,6 +1255,7 @@ export class IndexBuffer extends ShaderBuffer {
 	}
 }
 
+/** Indirect-draw/dispatch argument buffer (`GPUBufferUsage.INDIRECT`). */
 export class IndirectBuffer extends ShaderBuffer {
 	constructor(props: BufferProps) {
 		super(GPUBufferUsage.INDIRECT, props);

@@ -1,172 +1,150 @@
-# Simple Compute Shaders
+# Simple Compute Shaders — agent cheat sheet
+
+Compact API reference for coding agents. Full prose: [readme.md](./readme.md). Machine index: [llms.txt](./llms.txt).
 
 ## Installation
 ```
 npm i simple-compute-shaders
 ```
 
-## Core Setup Pattern
+## Core setup
 ```typescript
-// 1. Initialize once per app
-await Shader.initialize();
+import {
+  Shader, ComputeShader, RenderShader2d,
+  StorageBuffer, UniformBuffer,
+  ShaderTexture, ShaderSampler, PingPongTexturePair,
+  submitPasses,
+} from "simple-compute-shaders";
 
-// 2. Create buffers
+await Shader.initialize(); // once; options: adapterOptions, deviceDescriptor, device
+// Shader.onDeviceLost((info) => { ... }) → unsubscribe fn
+// Shader.getDevice() aliases initialize()
+
 const buffer = new StorageBuffer({
-    dataType: "array<f32>",  // Required: specify WGSL type
-    size: 1024,               // Required for arrays/textures
-    initialValue: data,       // Optional: initial data
-    canCopyDst: true,        // Optional: allow writing
-    canCopySrc: true         // Optional: allow reading
+  dataType: "array<f32>",
+  size: 1024,
+  canCopyDst: true,
+  canCopySrc: true,
 });
 
-// 3. Create shader with bindings
 const shader = new ComputeShader({
-    code: wgslCode,
-    workgroupCount: [16, 1],  // 2D or 3D workgroup dispatch
-    bindingLayouts: [{
-        default: [
-            {
-                binding: buffer,
-                name: "myBuffer",     // Name used in WGSL
-                type: "storage"       // or "uniform", "read-only-storage"
-            }
-        ]
-    }]
+  code: wgslCode,                 // do not declare bindings
+  workgroupCount: [16, 1],
+  // Match `@workgroup_size(64)` with a tuple. Bare `64` means [64, 64, 64].
+  workgroupSize: [64, 1, 1],
+  entryPoint: "main",             // optional
+  defines: { N: 1024 },
+  bindingLayouts: [{
+    default: [
+      { binding: buffer, name: "myBuffer", type: "storage" },
+    ],
+  }],
 });
 
-// 4. Execute
-await buffer.write(data);
+buffer.write(data);               // sync
 shader.dispatch();
-const result = await buffer.read();
+const result = await buffer.read(); // async; offset/length in elements
 ```
 
-## Buffer Types
+## Exports (values)
+`Shader`, `ComputeShader`, `RenderShader2d`, `ShaderBuffer`, `StorageBuffer`, `UniformBuffer`, `IndirectBuffer`, `ShaderTexture`, `ShaderSampler`, `PingPongTexturePair`, `ShaderCommandBatch`, `recordPasses`, `submitPasses`, `releasePassRecording`, `calcWorkgroups`, `dispatchSize`, `normalizeWorkgroupSize`, `resolveBlendState`, `measurePass`, `createTimestampProfiler`, `ShaderCompilationError`, `ShaderValidationError`, `countPreludeLines`, `mapShaderLine`, `formatCompilationMessage`
 
-### Buffer Classes
-- `StorageBuffer`: Read/write data in shaders
-- `UniformBuffer`: Small constant data
-- `IndirectBuffer`: GPU-driven parameters
+## Shader
+- `initialize(options?)`, `getDevice(options?)`, `onDeviceLost(listener)`, `isInitialized`
+- Instance: `ready`, `setBinding(name, resource, opts?)`, `swapBindings(a, b, opts?)`, `dispose()` / `destroy()`, `executionCount`, `time`
 
-### Supported Data Types
-**Primitives**: `u32`, `f32`, `i32`
-**Vectors**: `vec2<T>`, `vec3<T>`, `vec4<T>` where T is u32/f32/i32
-**Matrices**: `mat4x4<T>`
-**Arrays**: `array<T>` (requires `size` parameter)
-**Textures**: `texture_2d<T>` (requires `size` parameter)
-**Structs**: Use `dataType: "struct"` with:
-```typescript
-{
-    structName: "MyStruct",
-    fields: [
-        { name: "field1", dataType: "f32" },
-        { name: "field2", dataType: "vec3<f32>" }
-    ]
-}
-```
-
-## Shader Types
-
-### ComputeShader
+## ComputeShader
 ```typescript
 new ComputeShader({
-    code: string,                    // WGSL with @compute fn main()
-    workgroupCount: [x, y] | [x, y, z],
-    bindingLayouts: BindingLayoutDef[],
-    useExecutionCountBuffer?: boolean,  // Default: true, adds execution_count
-    useTimeBuffer?: boolean             // Default: true, adds time
+  code: string | string[],
+  workgroupCount: [x, y] | [x, y, z],
+  workgroupSize?: number | [x, y] | [x, y, z], // bare N → [N,N,N]; prefer [64,1,1] for 1D
+  entryPoint?: string,            // default "main"
+  bindingLayouts: BindingGroupDef[],
+  defines?: Record<string, number | boolean | string>,
+  constants?: Record<string, number>,
+  label?: string,
+  useExecutionCountBuffer?: boolean, // default true → execution_count
+  useTimeBuffer?: boolean,           // default true → time
 })
 ```
+Methods: `dispatch(opts?)`, `dispatchFor(x,y?,z?,opts?)`, `encodePass(encoder, opts?)`, `encodePassFor(encoder,x,y?,z?,opts?)`, `calcWorkgroups(x,y?,z?)`, `dispose()`
 
-### RenderShader2d
+## RenderShader2d
 ```typescript
 new RenderShader2d({
-    code: string,                    // WGSL with @fragment fn main()
-    canvas: HTMLCanvasElement,
-    bindingLayouts: BindingLayoutDef[],
-    sizeBufferStyle?: "floats" | "vector" | "none",  // Default: "floats"
-    useExecutionCountBuffer?: boolean,
-    useTimeBuffer?: boolean
+  code: string | string[],
+  canvas?: HTMLCanvasElement,     // optional if target/targetFormat set
+  target?: ShaderTexture,
+  targetFormat?: GPUTextureFormat,
+  blend?: BlendPreset | GPUBlendState, // "none"|"alpha"|"additive"|"multiply"|"premultiplied-alpha"
+  writeMask?: GPUColorWriteFlags,
+  vertexEntryPoint?: string,      // default "main"
+  fragmentEntryPoint?: string,    // default "main"
+  sizeBufferStyle?: "floats" | "vector" | "none",
+  bindingLayouts: BindingGroupDef[],
+  // builtins same as compute
 })
 ```
+Methods: `pass(opts?)`, `encodePass(encoder, opts?)`, `setTarget(tex|undefined)`, `dispose()`
 
-## Binding Layout Structure
+`RenderPassOptions`: `bindGroups`, `target`, `clearValue`/`clearColor`, `loadOp`, `storeOp`, `view`, `mipLevel`, `baseArrayLayer`
+
+## Buffers
+- Classes: `StorageBuffer`, `UniformBuffer`, `IndirectBuffer`
+- Data types: `u32`/`f32`/`i32`/`bool`, `vecN<T>`, `matCxR<T>`, `atomic<T>`, `array<T>`, `"struct"` (+ `structName`, `fields`, `size`)
+- Ops: `write(data, offsetElements?)` sync · `writeEncoded(encoder, data, offset?)` · `read(offset?, length?)` async · `dispose()`/`destroy()`
+- Flags: `canCopySrc`, `canCopyDst`, `canQueryResolve`
+
+## Textures / samplers / ping-pong
 ```typescript
-bindingLayouts: [
-    {
-        default: [  // Group name (usually "default")
-            {
-                binding: bufferInstance,
-                name: "bufferName",     // Name in WGSL
-                type: "storage" | "uniform" | "read-only-storage" | "write-only-texture"
-            }
-        ]
-    }
-]
+new ShaderTexture({ dataType, width, height, format?, canCopyDst?, canRenderAttachment?, storageAccess?, sampledAs? })
+tex.write(data, opts?); tex.createRenderView({ mipLevel?, ... }); tex.dispose();
+
+new ShaderSampler({ magFilter?, minFilter?, addressModeU?, ... })
+
+const pair = new PingPongTexturePair({ format, width, height });
+pair.read / pair.write; pair.swap(); pair.bind(shader, "src", "dst"); pair.swapAndBind(...);
 ```
 
-## Buffer Swapping (Double Buffering)
-
-For ping-pong patterns or double buffering, create multiple groups within a layout with swapped buffer assignments:
-
+## Binding layouts
 ```typescript
-// Create two buffers for swapping
-const bufferA = new StorageBuffer({ dataType: "array<f32>", size: 1024 });
-const bufferB = new StorageBuffer({ dataType: "array<f32>", size: 1024 });
+bindingLayouts: BindingGroupDef[]   // type is BindingGroupDef (named groups → BindingDef[])
+// BindingGroupDef = Record<string, BindingDef[]>
+// BindingDef = { type, name, binding: ShaderBuffer | ShaderTexture | ShaderSampler }
+// BindingType = storage | read-only-storage | uniform | write-only-texture | read-only-texture | read-write-texture | var
+```
 
-// Configure shader with swappable groups
-const shader = new ComputeShader({
-    code: wgslCode,
-    workgroupCount: [16, 1],
-    bindingLayouts: [{
-        group1: [
-            { binding: bufferA, name: "input", type: "storage" },
-            { binding: bufferB, name: "output", type: "storage" }
-        ],
-        group2: [
-            { binding: bufferB, name: "input", type: "storage" },
-            { binding: bufferA, name: "output", type: "storage" }
-        ]
-    }]
+Swap groups at dispatch/pass time:
+```typescript
+shader.dispatch({ bindGroups: { 0: "group2" } });
+```
+
+## Multi-pass
+```typescript
+submitPasses((encoder) => {
+  compute.encodePass(encoder);
+  render.encodePass(encoder);
 });
-
-// Execute with group swapping
-let currentGroup = 0;
-function compute() {
-    shader.dispatch({
-        bindGroups: {
-            0: currentGroup === 0 ? "group1" : "group2"  // 0 is the layout index
-        }
-    });
-    currentGroup = 1 - currentGroup;  // Toggle between 0 and 1
-}
+// or new ShaderCommandBatch() → encode → batch.submit()
+// or recordPasses(fn) then finish/submit + releasePassRecording(encoder)
 ```
 
-In WGSL, always use the same names (`input` and `output`). The library handles the actual buffer swapping based on the group you specify.
+## Built-in uniforms (injected)
+- `execution_count`: `u32` (overridable via `executionCountBufferName`)
+- `time`: `f32` seconds
+- Render floats: `canvas_width`, `canvas_height` · vector: `canvas_size`
 
-## Buffer Operations
-```typescript
-// Write data
-await buffer.write(typedArray, offset?);
-
-// Read data  
-const data = await buffer.read(offset?, length?);
+## wgsl-plus
+```wgsl
+#binding "myBuffer"
+#binding "src"
 ```
+Emits `//#!binding myBuffer _x0` — library remaps automatically.
 
-## Execution
-```typescript
-// Compute shader
-computeShader.dispatch();
-
-// Render shader (in animation loop)
-function render() {
-    renderShader.pass();
-    requestAnimationFrame(render);
-}
-```
-
-## Key Notes
-- Don't declare bindings in WGSL - they're auto-injected
-- Entry point must be named `main`
-- Built-in uniforms available: `execution_count`, `time`, `canvas_width`, `canvas_height` (for render shaders)
-- Arrays use element count for size, not byte size
-- When using buffer swapping, all groups in a layout must have matching binding names and types in the same order
+## Patterns
+- **Ping-pong buffers**: two named groups with swapped bindings, or `setBinding` / `swapBindings`.
+- **Ping-pong textures**: `PingPongTexturePair` + `swapAndBind`.
+- **Offscreen**: `RenderShader2d({ target })` or `pass({ target })`.
+- **Compute→render**: `submitPasses` / `encodePass` (await `ready` first).
+- **Cleanup**: `dispose()` on owned resources; shaders do not dispose caller bindings. Recreate after `onDeviceLost`.

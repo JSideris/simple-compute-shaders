@@ -156,6 +156,11 @@ function validateSamplerProps(props: SamplerProps, bindingType: GPUSamplerBindin
 /**
  * GPUSampler-backed resource for regular and comparison sampler bindings.
  */
+/**
+ * GPU sampler wrapper for filter/wrap/compare configuration.
+ * Bind with binding type `"var"` alongside a sampled
+ * {@link import("./shader-texture").ShaderTexture}.
+ */
 export class ShaderSampler {
 	sampler: GPUSampler | null = null;
 	dataType: WgslSampler;

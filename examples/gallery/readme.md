@@ -19,6 +19,4 @@ npm run dev
 
 - **Hello Triangle**: Basic rendering.
 - **Game of Life**: Compute shaders with buffer swapping.
-- **Bitonic Sort**: Large dataset sorting on GPU.
-- **Audio Processor**: Real-time microphone audio processing.
 - **RPS-9**: 9-way Rock Paper Scissors simulation.

@@ -12,11 +12,13 @@
       "types": "./dist/esnext/index.d.ts"
     }
   },
-  "files": [
-    "dist/cjs",
-    "dist/esnext",
-    "LICENSE"
-  ],
+	"files": [
+		"dist/cjs",
+		"dist/esnext",
+		"LICENSE",
+		"llms.txt",
+		"readme.vibe.md"
+	],
   "scripts": {
     "build:esnext": "tsc",
     "build:cjs": "tsc --project tsconfig-cjs.json",

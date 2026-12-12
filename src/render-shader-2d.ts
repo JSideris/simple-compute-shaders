@@ -155,6 +155,11 @@ export type RenderShader2dProps = BaseShaderProps & {
 	}
 );
 
+/**
+ * Fullscreen-quad fragment pipeline for 2D effects and post-processing.
+ * Supports canvas and offscreen {@link ShaderTexture} targets, blend presets,
+ * custom entry points, and multi-pass encoding via {@link encodePass}.
+ */
 export default class RenderShader2d extends Shader{
 	pipeline!: GPURenderPipeline;
 	/** Initialized by `Shader` via a defensive clone; narrowed here for render props. */
@@ -437,6 +442,10 @@ export default class RenderShader2d extends Shader{
 		this._recordRenderPass(commandEncoder, props, "encoded");
 	}
 
+	/**
+	 * Draw one fullscreen pass and submit immediately.
+	 * @param props Optional offscreen target, load/store ops, mip view, and bind groups.
+	 */
 	pass(props?: RenderPassOptions) {
 		this._throwIfUnusable();
 
