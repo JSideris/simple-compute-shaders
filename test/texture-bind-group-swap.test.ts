@@ -5,7 +5,7 @@ import RenderShader2d from "../src/render-shader-2d";
 import { ShaderTexture } from "../src/shader-texture";
 import { PingPongTexturePair } from "../src/ping-pong-texture-pair";
 import { ShaderSampler } from "../src/shader-sampler";
-import { StorageBuffer } from "../src/shader-buffer";
+import { StorageBuffer, UniformBuffer } from "../src/shader-buffer";
 import {
 	createMockCanvas,
 	setupShaderWithMockDevice,
@@ -626,6 +626,87 @@ describe("PER-1846: texture bind-group swapping and ping-pong", () => {
 				label: "caller-sampled",
 			});
 			expect(() => wrapped.assertCompatibleWithRole("storage")).toThrow(/STORAGE_BINDING|usage/i);
+		});
+
+		it("rejects replacing a storage buffer slot with a uniform buffer lacking STORAGE usage", () => {
+			const storage = new StorageBuffer({ dataType: "f32", canCopyDst: true });
+			const uniform = new UniformBuffer({ dataType: "f32", canCopyDst: true });
+			const shader = new ComputeShader({
+				code: "@compute @workgroup_size(1) fn main() {}",
+				workgroupCount: [1, 1, 1],
+				bindingLayouts: [{
+					default: [{ type: "storage", name: "data", binding: storage }],
+				}],
+				useTimeBuffer: false,
+				useExecutionCountBuffer: false,
+			});
+
+			expect(() => shader.setBinding("data", uniform)).toThrow(/STORAGE|usage/i);
+			expect(shader.props.bindingLayouts[0].default[0].binding).toBe(storage);
+
+			shader.dispatch();
+			const entries = (
+				device._lastComputePass!.setBindGroup.mock.calls[0][1] as {
+					desc: { entries: GPUBindGroupEntry[] };
+				}
+			).desc.entries;
+			expect((entries[0].resource as GPUBufferBinding).buffer).toBe(storage.buffer);
+		});
+
+		it("rejects replacing a uniform buffer slot with a storage buffer lacking UNIFORM usage", () => {
+			const uniform = new UniformBuffer({ dataType: "f32", canCopyDst: true });
+			const storage = new StorageBuffer({ dataType: "f32", canCopyDst: true });
+			const shader = new ComputeShader({
+				code: "@compute @workgroup_size(1) fn main() {}",
+				workgroupCount: [1, 1, 1],
+				bindingLayouts: [{
+					default: [{ type: "uniform", name: "params", binding: uniform }],
+				}],
+				useTimeBuffer: false,
+				useExecutionCountBuffer: false,
+			});
+
+			expect(() => shader.setBinding("params", storage)).toThrow(/UNIFORM|usage/i);
+			expect(shader.props.bindingLayouts[0].default[0].binding).toBe(uniform);
+
+			shader.dispatch();
+			const entries = (
+				device._lastComputePass!.setBindGroup.mock.calls[0][1] as {
+					desc: { entries: GPUBindGroupEntry[] };
+				}
+			).desc.entries;
+			expect((entries[0].resource as GPUBufferBinding).buffer).toBe(uniform.buffer);
+		});
+
+		it("accepts replacing a buffer slot with a compatible buffer that has the required usage", () => {
+			const storageA = new StorageBuffer({ dataType: "f32", canCopyDst: true });
+			const storageB = new StorageBuffer({ dataType: "f32", canCopyDst: true });
+			const uniformA = new UniformBuffer({ dataType: "f32", canCopyDst: true });
+			const uniformB = new UniformBuffer({ dataType: "f32", canCopyDst: true });
+
+			const storageShader = new ComputeShader({
+				code: "@compute @workgroup_size(1) fn main() {}",
+				workgroupCount: [1, 1, 1],
+				bindingLayouts: [{
+					default: [{ type: "read-only-storage", name: "data", binding: storageA }],
+				}],
+				useTimeBuffer: false,
+				useExecutionCountBuffer: false,
+			});
+			expect(() => storageShader.setBinding("data", storageB)).not.toThrow();
+			expect(storageShader.props.bindingLayouts[0].default[0].binding).toBe(storageB);
+
+			const uniformShader = new ComputeShader({
+				code: "@compute @workgroup_size(1) fn main() {}",
+				workgroupCount: [1, 1, 1],
+				bindingLayouts: [{
+					default: [{ type: "uniform", name: "params", binding: uniformA }],
+				}],
+				useTimeBuffer: false,
+				useExecutionCountBuffer: false,
+			});
+			expect(() => uniformShader.setBinding("params", uniformB)).not.toThrow();
+			expect(uniformShader.props.bindingLayouts[0].default[0].binding).toBe(uniformB);
 		});
 	});
 });

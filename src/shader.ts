@@ -34,6 +34,16 @@ function isBufferBindingType(type: BindingType): boolean {
 	return type === "storage" || type === "read-only-storage" || type === "uniform";
 }
 
+function requiredBufferUsageForBindingType(type: BindingType): number {
+	if (type === "storage" || type === "read-only-storage") {
+		return GPUBufferUsage.STORAGE;
+	}
+	if (type === "uniform") {
+		return GPUBufferUsage.UNIFORM;
+	}
+	return 0;
+}
+
 function wgslVarDeclaration(type: BindingDef["type"], name: string, dataType: string): string {
 	// Textures (sampled + storage) and explicit `var` bindings use bare `var`
 	// with the access mode encoded in the WGSL type (e.g. texture_storage_2d<…, write>).
@@ -622,6 +632,17 @@ export abstract class Shader {
 		if (resource.baseType !== current.baseType) {
 			throw new Error(
 				`Incompatible buffer baseType for binding "${slot.name}": expected '${current.baseType}', got '${resource.baseType}'.`
+			);
+		}
+
+		const requiredUsage = requiredBufferUsageForBindingType(slot.type);
+		if (requiredUsage !== 0 && (resource.getUsageFlags() & requiredUsage) === 0) {
+			const flagName =
+				requiredUsage === GPUBufferUsage.STORAGE ? "STORAGE"
+					: requiredUsage === GPUBufferUsage.UNIFORM ? "UNIFORM"
+						: `0x${requiredUsage.toString(16)}`;
+			throw new Error(
+				`Buffer for binding "${slot.name}" is missing required GPUBufferUsage.${flagName} for slot type "${slot.type}".`
 			);
 		}
 	}
