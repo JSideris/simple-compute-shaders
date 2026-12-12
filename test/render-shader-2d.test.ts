@@ -112,6 +112,50 @@ describe("RenderShader2d", () => {
 		expect(shader.vertexBuffer).toBeUndefined();
 	});
 
+	it("dispose is idempotent and safe when time/count built-ins are off", () => {
+		const withBuiltIns = new RenderShader2d({
+			code: "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",
+			canvas: createMockCanvas(),
+			bindingLayouts: [],
+		});
+		const timeDestroy = (withBuiltIns.timeBuffer!.buffer as { destroy: ReturnType<typeof vi.fn> }).destroy;
+		withBuiltIns.dispose();
+		expect(() => withBuiltIns.dispose()).not.toThrow();
+		expect(timeDestroy).toHaveBeenCalledOnce();
+
+		const withoutBuiltIns = new RenderShader2d({
+			code: "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",
+			canvas: createMockCanvas(),
+			bindingLayouts: [],
+			useTimeBuffer: false,
+			useExecutionCountBuffer: false,
+			sizeBufferStyle: "none",
+		});
+		expect(withoutBuiltIns.timeBuffer).toBeUndefined();
+		expect(withoutBuiltIns.executionCountBuffer).toBeUndefined();
+		expect(() => withoutBuiltIns.dispose()).not.toThrow();
+		expect(() => withoutBuiltIns.dispose()).not.toThrow();
+	});
+
+	it("dispose does not destroy caller-owned binding buffers", () => {
+		const owned = new UniformBuffer({ dataType: "vec4<f32>", canCopyDst: true });
+		const ownedDestroy = (owned.buffer as { destroy: ReturnType<typeof vi.fn> }).destroy;
+		const shader = new RenderShader2d({
+			code: "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",
+			canvas: createMockCanvas(),
+			bindingLayouts: [{
+				default: [{ type: "uniform", name: "color", binding: owned }],
+			}],
+		});
+
+		shader.dispose();
+
+		expect(ownedDestroy).not.toHaveBeenCalled();
+		expect(owned.buffer).not.toBeNull();
+		expect(shader.timeBuffer).toBeUndefined();
+		expect(shader.executionCountBuffer).toBeUndefined();
+	});
+
 	describe("canvas size uniforms with time/count built-ins off (PER-1836)", () => {
 		it("still creates float canvas size uniforms when time and execution-count are disabled", () => {
 			const canvas = createMockCanvas(640, 360);

@@ -122,4 +122,73 @@ describe("ComputeShader", () => {
 			}),
 		});
 	});
+
+	describe("dispose built-in time/count buffers", () => {
+		it("disposes owned time and execution-count buffers", () => {
+			const shader = new ComputeShader({
+				code: "@compute @workgroup_size(1) fn main() {}",
+				workgroupCount: [1, 1, 1],
+				bindingLayouts: [],
+			});
+			const timeDestroy = (shader.timeBuffer!.buffer as { destroy: ReturnType<typeof vi.fn> }).destroy;
+			const countDestroy = (shader.executionCountBuffer!.buffer as { destroy: ReturnType<typeof vi.fn> }).destroy;
+
+			shader.dispose();
+
+			expect(timeDestroy).toHaveBeenCalledOnce();
+			expect(countDestroy).toHaveBeenCalledOnce();
+			expect(shader.timeBuffer).toBeUndefined();
+			expect(shader.executionCountBuffer).toBeUndefined();
+		});
+
+		it("is safe when built-ins are disabled", () => {
+			const shader = new ComputeShader({
+				code: "@compute @workgroup_size(1) fn main() {}",
+				workgroupCount: [1, 1, 1],
+				bindingLayouts: [],
+				useTimeBuffer: false,
+				useExecutionCountBuffer: false,
+			});
+
+			expect(shader.timeBuffer).toBeUndefined();
+			expect(shader.executionCountBuffer).toBeUndefined();
+			expect(() => shader.dispose()).not.toThrow();
+			expect(shader.timeBuffer).toBeUndefined();
+			expect(shader.executionCountBuffer).toBeUndefined();
+		});
+
+		it("is idempotent when dispose is called twice", () => {
+			const shader = new ComputeShader({
+				code: "@compute @workgroup_size(1) fn main() {}",
+				workgroupCount: [1, 1, 1],
+				bindingLayouts: [],
+			});
+			const timeDestroy = (shader.timeBuffer!.buffer as { destroy: ReturnType<typeof vi.fn> }).destroy;
+			const countDestroy = (shader.executionCountBuffer!.buffer as { destroy: ReturnType<typeof vi.fn> }).destroy;
+
+			shader.dispose();
+			expect(() => shader.dispose()).not.toThrow();
+			expect(timeDestroy).toHaveBeenCalledOnce();
+			expect(countDestroy).toHaveBeenCalledOnce();
+		});
+
+		it("does not dispose caller-owned binding buffers", () => {
+			const owned = new UniformBuffer({ dataType: "f32", canCopyDst: true });
+			const ownedDestroy = (owned.buffer as { destroy: ReturnType<typeof vi.fn> }).destroy;
+			const shader = new ComputeShader({
+				code: "@compute @workgroup_size(1) fn main() {}",
+				workgroupCount: [1, 1, 1],
+				bindingLayouts: [{
+					default: [{ type: "uniform", name: "u", binding: owned }],
+				}],
+			});
+			const timeDestroy = (shader.timeBuffer!.buffer as { destroy: ReturnType<typeof vi.fn> }).destroy;
+
+			shader.dispose();
+
+			expect(timeDestroy).toHaveBeenCalledOnce();
+			expect(ownedDestroy).not.toHaveBeenCalled();
+			expect(owned.buffer).not.toBeNull();
+		});
+	});
 });
