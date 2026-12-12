@@ -91,18 +91,24 @@ describe("RenderShader2d", () => {
 		expect(device.queue.submit).toHaveBeenCalled();
 	});
 
-	it("disposes size and vertex buffers", () => {
+	it("disposes built-in, size and vertex buffers", () => {
 		const shader = new RenderShader2d({
 			code: "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",
 			canvas: createMockCanvas(),
 			bindingLayouts: [],
 		});
 		const widthDestroy = (shader.widthBuffer!.buffer as { destroy: ReturnType<typeof vi.fn> }).destroy;
+		const timeDestroy = (shader.timeBuffer!.buffer as { destroy: ReturnType<typeof vi.fn> }).destroy;
+		const countDestroy = (shader.executionCountBuffer!.buffer as { destroy: ReturnType<typeof vi.fn> }).destroy;
 		const vertexDestroy = (shader.vertexBuffer as { destroy: ReturnType<typeof vi.fn> }).destroy;
 		shader.dispose();
 		expect(widthDestroy).toHaveBeenCalled();
+		expect(timeDestroy).toHaveBeenCalledOnce();
+		expect(countDestroy).toHaveBeenCalledOnce();
 		expect(vertexDestroy).toHaveBeenCalled();
 		expect(shader.widthBuffer).toBeUndefined();
+		expect(shader.timeBuffer).toBeUndefined();
+		expect(shader.executionCountBuffer).toBeUndefined();
 		expect(shader.vertexBuffer).toBeUndefined();
 	});
 
