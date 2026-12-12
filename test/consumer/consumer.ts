@@ -2,11 +2,17 @@
  * Downstream consumer fixture for shipped package types.
  * Compiled against dist/ under both skipLibCheck settings.
  */
+import {
+	ShaderCompilationError,
+	ShaderValidationError,
+} from "simple-compute-shaders";
 import type {
 	BaseShaderProps,
 	BindingDef,
 	BufferProps,
+	CompilationMessageLike,
 	ComputeShaderProps,
+	MappedShaderLine,
 	RenderShader2dProps,
 } from "simple-compute-shaders";
 
@@ -19,11 +25,14 @@ type _ComputeShaderPropsIsNotAny = AssertFalse<IsAny<ComputeShaderProps>>;
 type _RenderShader2dPropsIsNotAny = AssertFalse<IsAny<RenderShader2dProps>>;
 type _BufferPropsIsNotAny = AssertFalse<IsAny<BufferProps>>;
 type _BindingDefIsNotAny = AssertFalse<IsAny<BindingDef>>;
+type _MappedShaderLineIsNotAny = AssertFalse<IsAny<MappedShaderLine>>;
+type _CompilationMessageLikeIsNotAny = AssertFalse<IsAny<CompilationMessageLike>>;
 
 // Valid shapes — must type-check if public prop types are exported correctly.
 const baseOk: BaseShaderProps = {
 	code: "fn main() {}",
 	bindingLayouts: [],
+	label: "consumer-shader",
 };
 
 const computeOk: ComputeShaderProps = {
@@ -53,6 +62,8 @@ void computeOk;
 void renderOk;
 void bufferOk;
 void bindingOk;
+void ShaderCompilationError;
+void ShaderValidationError;
 
 // Excess-property checks: if a type were `any`, these directives would be unused (TS2578).
 const baseBad: BaseShaderProps = {

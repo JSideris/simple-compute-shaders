@@ -11,6 +11,11 @@ export type BindingGroupDef = Record<string, BindingDef[]>;
 export type BaseShaderProps = {
 	code: string|Array<string>;
 	/**
+	 * Optional GPU object label applied to the shader module, pipeline, layouts,
+	 * and bind groups. Defaults to the shader class name when omitted.
+	 */
+	label?: string;
+	/**
 	 * @default "execution_counter"
 	 */
 	executionCountBufferName?: string;

@@ -8,6 +8,124 @@ export type BuiltinClockState = {
 	executionCount: number;
 };
 
+/** Counts WGSL lines in an injected prelude (newline-terminated lines). */
+export function countPreludeLines(prelude: string): number {
+	if (!prelude) return 0;
+	const matches = prelude.match(/\r\n|\n|\r/g);
+	return matches ? matches.length : 0;
+}
+
+export type MappedShaderLine =
+	| { kind: "user"; line: number }
+	| { kind: "prelude"; line: number };
+
+/**
+ * Maps a 1-based GPU compiler line number back to either user WGSL or the
+ * generated @group/@binding prelude.
+ */
+export function mapShaderLine(
+	reportedLine: number,
+	preludeLineCount: number
+): MappedShaderLine {
+	if (reportedLine <= preludeLineCount) {
+		return { kind: "prelude", line: reportedLine };
+	}
+	return { kind: "user", line: reportedLine - preludeLineCount };
+}
+
+export type CompilationMessageLike = {
+	type: string;
+	lineNum: number;
+	linePos: number;
+	message: string;
+};
+
+export type FormatCompilationMessageOptions = {
+	label?: string;
+	preludeLineCount: number;
+};
+
+/** Formats one GPUCompilationMessage with prelude-aware line numbers. */
+export function formatCompilationMessage(
+	message: CompilationMessageLike,
+	options: FormatCompilationMessageOptions
+): string {
+	const mapped = mapShaderLine(message.lineNum, options.preludeLineCount);
+	const location =
+		mapped.kind === "user"
+			? `line ${mapped.line}, column ${message.linePos}`
+			: `generated prelude line ${mapped.line}, column ${message.linePos}`;
+	const labelPrefix = options.label ? `[${options.label}] ` : "";
+	return `${labelPrefix}${message.type} at ${location}: ${message.message}`;
+}
+
+export class ShaderCompilationError extends Error {
+	readonly label?: string;
+	readonly messages: readonly CompilationMessageLike[];
+
+	constructor(
+		message: string,
+		options: { label?: string; messages: readonly CompilationMessageLike[] }
+	) {
+		super(message);
+		this.name = "ShaderCompilationError";
+		this.label = options.label;
+		this.messages = options.messages;
+	}
+}
+
+export class ShaderValidationError extends Error {
+	readonly label?: string;
+
+	constructor(message: string, options: { label?: string } = {}) {
+		super(message);
+		this.name = "ShaderValidationError";
+		this.label = options.label;
+	}
+}
+
+export type PendingShaderModule = {
+	module: GPUShaderModule;
+	label: string;
+	preludeLineCount: number;
+};
+
+/**
+ * Inspects getCompilationInfo() for each module. Throws ShaderCompilationError
+ * when any message has type "error". Warnings/info are logged and do not fail.
+ */
+export async function assertShaderModulesCompiled(
+	modules: readonly PendingShaderModule[]
+): Promise<void> {
+	const errorTexts: string[] = [];
+	const errorMessages: CompilationMessageLike[] = [];
+	let label: string | undefined;
+
+	for (const pending of modules) {
+		label = label ?? pending.label;
+		const info = await pending.module.getCompilationInfo();
+		for (const message of info.messages) {
+			const formatted = formatCompilationMessage(message, {
+				label: pending.label,
+				preludeLineCount: pending.preludeLineCount,
+			});
+			if (message.type === "error") {
+				errorTexts.push(formatted);
+				errorMessages.push(message);
+			} else if (message.type === "warning" || message.type === "info") {
+				console.warn(formatted);
+			}
+		}
+	}
+
+	if (errorTexts.length > 0) {
+		throw new ShaderCompilationError(errorTexts.join("\n"), {
+			label,
+			messages: errorMessages,
+		});
+	}
+}
+
 /**
  * Advances the built-in shader clock. On the first call, seeds lastTime and
  * returns 0. Later calls accumulate elapsed seconds.

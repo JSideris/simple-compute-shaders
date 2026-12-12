@@ -2,9 +2,13 @@ import { UniformBuffer } from "./shader-buffer";
 import type { BaseShaderProps, BindingDef } from "./shader-types";
 import {
 	advanceBuiltinTime,
+	assertShaderModulesCompiled,
 	buildBuiltinUniformBindings,
+	countPreludeLines,
 	nextExecutionCount,
 	selectBindGroup,
+	ShaderValidationError,
+	type PendingShaderModule,
 } from "./shader-helpers";
 import { isValidWebGpuVarName } from "./util";
 
@@ -73,6 +77,19 @@ export abstract class Shader {
 	_lastBindGroup: string = "";
 	pipeline!: GPUComputePipeline | GPURenderPipeline;
 	props: BaseShaderProps;
+
+	/**
+	 * Resolves when shader module compilation and pipeline validation succeed.
+	 * Rejects with ShaderCompilationError / ShaderValidationError on failure.
+	 * Safe to ignore: rejections are handled internally to avoid unhandled
+	 * rejection events; await this (or call dispatch/pass) to observe errors.
+	 */
+	ready: Promise<void> = Promise.resolve();
+
+	protected _shaderLabel: string = "Shader";
+	protected _preludeLineCount = 0;
+	protected _pendingModules: PendingShaderModule[] = [];
+	private _compilationError: Error | null = null;
 
 	constructor(props: BaseShaderProps) {
 
@@ -196,6 +213,35 @@ export abstract class Shader {
 		}
 	}
 
+	/**
+	 * Starts async compilation/validation tracking. Attaches a no-op catch so
+	 * constructing a shader without awaiting `ready` does not cause an
+	 * unhandled rejection; the same promise still rejects for awaiters.
+	 */
+	protected _beginReady(task: () => Promise<void>): void {
+		this.ready = task().catch((err: unknown) => {
+			const error = err instanceof Error ? err : new Error(String(err));
+			this._compilationError = error;
+			throw error;
+		});
+		this.ready.catch(() => {});
+	}
+
+	/** Throws a prior compilation/validation failure synchronously. */
+	protected _throwIfFailed(): void {
+		if (this._compilationError) {
+			throw this._compilationError;
+		}
+	}
+
+	protected _registerShaderModule(
+		module: GPUShaderModule,
+		label: string,
+		preludeLineCount: number = this._preludeLineCount
+	): void {
+		this._pendingModules.push({ module, label, preludeLineCount });
+	}
+
 	_setupShader(bindingVisibility: number) {
 		let code = "";
 
@@ -205,10 +251,14 @@ export abstract class Shader {
 
 			// This adds all the binding stuff to the shader code.
 			let extraCode = this._initialize();
+			this._preludeLineCount = countPreludeLines(extraCode);
 			code = extraCode + (
 				typeof this.props.code === "string" ? this.props.code : this.props.code.join("\n")
 			);
 		}
+
+		this._pendingModules = [];
+		Shader.device.pushErrorScope("validation");
 
 		let layouts: GPUBindGroupLayout[] = [];
 		{ // 2. Binding Layouts
@@ -217,6 +267,7 @@ export abstract class Shader {
 
 				let bg = this.props.bindingLayouts[i][Object.keys(this.props.bindingLayouts[i])[0]];
 				let layout = Shader.device.createBindGroupLayout({
+					label: `${this._shaderLabel}:bind-group-layout-${i}`,
 					entries: bg.map((b, bi) => {
 						return {
 							binding: bi,
@@ -250,6 +301,7 @@ export abstract class Shader {
 					let spec = bl[name];
 
 					let bindGroup = Shader.device.createBindGroup({
+						label: `${this._shaderLabel}:bind-group-${i}:${name}`,
 						layout: layouts[i],
 						entries: spec.map((s, bi) => {
 							return {
@@ -263,6 +315,20 @@ export abstract class Shader {
 				}
 			}
 		}
+
+		const validationError = Shader.device.popErrorScope();
+		const modules = [...this._pendingModules];
+		const label = this._shaderLabel;
+		this._beginReady(async () => {
+			await assertShaderModulesCompiled(modules);
+			const gpuError = await validationError;
+			if (gpuError) {
+				throw new ShaderValidationError(
+					`[${label}] WebGPU validation error: ${gpuError.message}`,
+					{ label }
+				);
+			}
+		});
 	}
 
 	private _initialize(): string{
