@@ -10,7 +10,7 @@ export { ShaderSampler } from './shader-sampler';
 export { PingPongTexturePair } from './ping-pong-texture-pair';
 export type { BaseShaderProps, BindingDef, BindingGroupDef, BindingType } from './shader-types';
 export type { ComputeShaderProps } from './compute-shader';
-export type { RenderShader2dProps } from './render-shader-2d';
+export type { RenderShader2dProps, RenderPassOptions } from './render-shader-2d';
 export type { ShaderBindingResource } from './shader';
 export type {
 	BufferProps,

@@ -33,6 +33,11 @@ export type TextureProps = {
 	/** Adds `GPUTextureUsage.COPY_DST` (required for {@link ShaderTexture.write}). */
 	canCopyDst?: boolean;
 	/**
+	 * Adds `GPUTextureUsage.RENDER_ATTACHMENT` so this texture can be used as a
+	 * color target for {@link import("./render-shader-2d").default | RenderShader2d}.
+	 */
+	canRenderAttachment?: boolean;
+	/**
 	 * Optional caller-owned `GPUTexture`. When provided, ShaderTexture will
 	 * create a view but will not create or destroy the underlying texture.
 	 */
@@ -376,6 +381,9 @@ export class ShaderTexture {
 				if (this.sampleCount > 1 || this._sampledInfo?.multisampled) {
 					usage |= GPUTextureUsage.RENDER_ATTACHMENT;
 				}
+				if (this.props.canRenderAttachment) {
+					usage |= GPUTextureUsage.RENDER_ATTACHMENT;
+				}
 				if (this.props.canCopySrc) usage |= GPUTextureUsage.COPY_SRC;
 				if (this.props.canCopyDst) usage |= GPUTextureUsage.COPY_DST;
 				this._usageFlags = usage;
@@ -586,6 +594,53 @@ export class ShaderTexture {
 	}
 
 	/**
+	 * Create a single-mip (and optionally single-layer) texture view suitable
+	 * as a render-pass color attachment. Prefer this over {@link view} when
+	 * `mipLevelCount > 1` or when targeting a specific array layer.
+	 */
+	createRenderView(options?: {
+		mipLevel?: number;
+		baseArrayLayer?: number;
+		arrayLayerCount?: number;
+	}): GPUTextureView {
+		this._assertUsable();
+		const mipLevel = options?.mipLevel ?? 0;
+		if (!Number.isInteger(mipLevel) || mipLevel < 0 || mipLevel >= this.mipLevelCount) {
+			throw new Error(
+				`Render view mipLevel must be in [0, ${this.mipLevelCount - 1}], got ${mipLevel}.`
+			);
+		}
+		const baseArrayLayer = options?.baseArrayLayer ?? 0;
+		if (!Number.isInteger(baseArrayLayer) || baseArrayLayer < 0 || baseArrayLayer >= this.depthOrArrayLayers) {
+			throw new Error(
+				`Render view baseArrayLayer must be in [0, ${this.depthOrArrayLayers - 1}], got ${baseArrayLayer}.`
+			);
+		}
+		const arrayLayerCount = options?.arrayLayerCount ?? 1;
+		if (!Number.isInteger(arrayLayerCount) || arrayLayerCount < 1
+			|| baseArrayLayer + arrayLayerCount > this.depthOrArrayLayers) {
+			throw new Error(
+				`Render view arrayLayerCount ${arrayLayerCount} from base ${baseArrayLayer} exceeds depthOrArrayLayers ${this.depthOrArrayLayers}.`
+			);
+		}
+
+		const viewDimension = this.getViewDimension();
+		const dimension: GPUTextureViewDimension =
+			viewDimension === "2d-array" || arrayLayerCount > 1 || this.depthOrArrayLayers > 1
+				? (viewDimension === "3d" ? "3d" : "2d-array")
+				: "2d";
+
+		return this.texture!.createView({
+			label: this.label ? `${this.label}:render` : undefined,
+			dimension,
+			baseMipLevel: mipLevel,
+			mipLevelCount: 1,
+			baseArrayLayer,
+			arrayLayerCount,
+		});
+	}
+
+	/**
 	 * Assert this texture can fill a sampled or storage bind-group slot.
 	 * Checks both declared roles and the real GPUTextureUsage flags.
 	 */
@@ -627,6 +682,11 @@ export class ShaderTexture {
 		if (this.supportsStorageBinding() && (usage & GPUTextureUsage.STORAGE_BINDING) === 0) {
 			throw new Error(
 				`Caller-owned gpuTexture is missing STORAGE_BINDING usage required for storage binding.`
+			);
+		}
+		if (this.props.canRenderAttachment && (usage & GPUTextureUsage.RENDER_ATTACHMENT) === 0) {
+			throw new Error(
+				`Caller-owned gpuTexture is missing RENDER_ATTACHMENT usage required for canRenderAttachment.`
 			);
 		}
 	}

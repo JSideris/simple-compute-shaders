@@ -18,6 +18,7 @@ import type {
 	ComputeShaderProps,
 	MappedShaderLine,
 	RenderShader2dProps,
+	RenderPassOptions,
 	TextureProps,
 	SamplerProps,
 	PingPongTexturePairProps,
@@ -34,6 +35,7 @@ type AssertFalse<T extends false> = T;
 type _BaseShaderPropsIsNotAny = AssertFalse<IsAny<BaseShaderProps>>;
 type _ComputeShaderPropsIsNotAny = AssertFalse<IsAny<ComputeShaderProps>>;
 type _RenderShader2dPropsIsNotAny = AssertFalse<IsAny<RenderShader2dProps>>;
+type _RenderPassOptionsIsNotAny = AssertFalse<IsAny<RenderPassOptions>>;
 type _BufferPropsIsNotAny = AssertFalse<IsAny<BufferProps>>;
 type _BindingDefIsNotAny = AssertFalse<IsAny<BindingDef>>;
 type _BindingTypeIsNotAny = AssertFalse<IsAny<BindingType>>;
@@ -64,6 +66,19 @@ const renderOk: RenderShader2dProps = {
 	code: "fn main() {}",
 	bindingLayouts: [],
 	canvas: null as unknown as HTMLCanvasElement,
+};
+
+const renderOffscreenOk: RenderShader2dProps = {
+	code: "fn main() {}",
+	bindingLayouts: [],
+	targetFormat: "rgba8unorm",
+};
+
+const renderPassOk: RenderPassOptions = {
+	loadOp: "load",
+	storeOp: "store",
+	clearValue: { r: 0, g: 0, b: 0, a: 1 },
+	mipLevel: 0,
 };
 
 const bufferOk: BufferProps = {
@@ -102,6 +117,8 @@ const bindingOk: BindingDef = {
 void baseOk;
 void computeOk;
 void renderOk;
+void renderOffscreenOk;
+void renderPassOk;
 void bufferOk;
 void textureOk;
 void samplerOk;
@@ -141,6 +158,13 @@ const renderBad: RenderShader2dProps = {
 	notARealRenderProp: true,
 };
 void renderBad;
+
+const renderPassBad: RenderPassOptions = {
+	loadOp: "clear",
+	// @ts-expect-error RenderPassOptions must reject unknown props (not any)
+	notARealPassProp: true,
+};
+void renderPassBad;
 
 const bufferBad: BufferProps = {
 	dataType: "f32",

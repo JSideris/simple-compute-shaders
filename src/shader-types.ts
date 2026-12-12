@@ -2,6 +2,7 @@ import type { ShaderBuffer } from "./shader-buffer";
 import type { ShaderTexture, TextureBindingRole } from "./shader-texture";
 import type { ShaderSampler } from "./shader-sampler";
 import type { PingPongTexturePairProps } from "./ping-pong-texture-pair";
+import type { RenderPassOptions, RenderShader2dProps } from "./render-shader-2d";
 
 export type BindingType =
 	| "storage"
@@ -19,7 +20,7 @@ export type BindingDef = {
 	binding: ShaderBuffer | ShaderTexture | ShaderSampler;
 };
 
-export type { TextureBindingRole, PingPongTexturePairProps };
+export type { TextureBindingRole, PingPongTexturePairProps, RenderPassOptions, RenderShader2dProps };
 
 export type BindingGroupDef = Record<string, BindingDef[]>;
 

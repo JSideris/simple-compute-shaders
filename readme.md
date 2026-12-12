@@ -47,7 +47,7 @@ This library simplifies a great deal of the plumbing needed to do rapid prototyp
 - No vertex shaders or vertex buffers. A significant part of the complexity of GPU programming is dealing with vertex data. This library is for users who want to build compute shaders or do 2D rendering on a quad.
 - Only one shader entry point is supported and it must be called `main`. If you need multiple entry points, build multiple shader pipelines.
 - GPUBufferUsage.MAP_WRITE and GPUBufferUsage.MAP_READ are currently unsupported.
-- Sampler configuration is supported via `ShaderSampler`. Texture bind-group swapping / ping-pong is supported via dual-usage `ShaderTexture`s, `setBinding` / `swapBindings`, and `PingPongTexturePair`. Offscreen render targets are still forthcoming.
+- Sampler configuration is supported via `ShaderSampler`. Texture bind-group swapping / ping-pong is supported via dual-usage `ShaderTexture`s, `setBinding` / `swapBindings`, and `PingPongTexturePair`. Offscreen render targets are supported via `RenderShader2d` `target` / `targetFormat` and `pass({ target })`.
 
 ## Requirements
 
@@ -296,9 +296,13 @@ Constructs a new pipeline for a render shader, containing a built-in vertex stag
 
 - **`bindingLayouts`**: `Array<BindingLayoutDef>`. An array of binding layouts used by the compute shader. Each layout contains a collection of groups, and each group is an array of binding definitions.
 
-- **`canvas`**: `HTMLCanvasElement`. The HTML canvas element that will be used as the rendering target. This canvas is required for rendering the output of the fragment shader to the screen.
+- **`canvas`** (optional when `target` or `targetFormat` is set): `HTMLCanvasElement`. Onscreen rendering target. Omit for headless / offscreen-only pipelines.
 
-- **`sizeBufferStyle`** (optional): `"floats"|"vector"|"none"`. Sets how the canvas size uniform(s) is/are passed into the fragment shader. When set to `"floats"` (default), the canvas size will be passed into two separate `float` uniforms for width and height. When set to `"vector"`, the canvas size will be passed in as a `vec2<float>` uniform. When set to `"none"`, the canvas size is not passed in. 
+- **`target`** (optional): `ShaderTexture`. Default offscreen color target (caller-owned). The texture must be created with `canRenderAttachment: true`. Pipeline format is taken from `target.format`.
+
+- **`targetFormat`** (optional): `GPUTextureFormat`. Pipeline color format for offscreen rendering when no default `target` is supplied (pass a per-pass `target` to `pass()`). Must match `target.format` when both are set. When used with `canvas`, must equal the preferred canvas presentation format.
+
+- **`sizeBufferStyle`** (optional): `"floats"|"vector"|"none"`. Sets how the canvas/target size uniform(s) is/are passed into the fragment shader. When set to `"floats"` (default), the size will be passed into two separate `float` uniforms for width and height. When set to `"vector"`, the size will be passed in as a `vec2<float>` uniform. When set to `"none"`, the size is not passed in. Values update from the active canvas or offscreen target dimensions. 
 
 - **`canvasWidthName`** (optional, only when `sizeBufferStyle` is `"floats"`): `string`. The name of the canvas width identifier that will be injected into the fragment shader.
 
