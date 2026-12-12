@@ -385,10 +385,10 @@ export abstract class ShaderBuffer {
 	/**
 	 * Asynchronously reads data from the buffer by copying it to a staging buffer with COPY_SRC usage.
 	 * @param {number} [offset=0] - The offset in elements from the start of the buffer where the data should be read from.
-	 * @param {number} [length=this.sizeElements] - The number of elements to be read from the buffer.
+	 * @param {number} [length] - The number of elements to read. Defaults to the number of elements remaining after `offset`.
 	 * @returns {Promise<Float32Array | Uint32Array | Int32Array>} - A promise that resolves to the copied data.
 	 */
-	async read(offset = 0, length: number = this.sizeElements): Promise<Float32Array | Uint32Array | Int32Array> {
+	async read(offset = 0, length?: number): Promise<Float32Array | Uint32Array | Int32Array> {
 		if (!this.props.canCopySrc) {
 			throw new Error("Buffer is not readable. Set `canCopySrc` to `true` in the buffer props.");
 		}
@@ -396,7 +396,14 @@ export abstract class ShaderBuffer {
 			throw new Error("Buffer has been disposed.");
 		}
 
-		const byteSize = length * this.sizeBytes / this.sizeElements;
+		const elementCount = length ?? Math.max(0, this.sizeElements - offset);
+		if (elementCount === 0) {
+			if (this.baseType === "uint") return new Uint32Array([]);
+			if (this.baseType === "int") return new Int32Array([]);
+			return new Float32Array([]);
+		}
+
+		const byteSize = elementCount * this.sizeBytes / this.sizeElements;
 		const offsetBytes = offset * this.sizeBytes / this.sizeElements;
 
 		// Create a staging buffer to copy data to

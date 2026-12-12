@@ -100,6 +100,38 @@ describe("ShaderBuffer", () => {
 		await expect(read).resolves.toEqual(new Float32Array([2.5]));
 	});
 
+	it("defaults omitted count to remaining elements after offset", async () => {
+		const buffer = new StorageBuffer({ dataType: "array<f32>", size: 3, canCopySrc: true });
+		const read = buffer.read(1);
+		const staging = device._buffers[1];
+		const encoder = device.createCommandEncoder.mock.results[0].value;
+
+		// Remaining 2 f32s: 8 bytes from byte offset 4 into staging at 0
+		expect(encoder.copyBufferToBuffer).toHaveBeenCalledWith(buffer.buffer, 4, staging, 0, 8);
+		expect(staging.size).toBe(8);
+		new Float32Array(staging._mapped!)[0] = 2;
+		new Float32Array(staging._mapped!)[1] = 3;
+		await expect(read).resolves.toEqual(new Float32Array([2, 3]));
+	});
+
+	it("read(0) without count copies the full buffer", async () => {
+		const buffer = new StorageBuffer({ dataType: "array<u32>", size: 3, canCopySrc: true });
+		const read = buffer.read(0);
+		const staging = device._buffers[1];
+		const encoder = device.createCommandEncoder.mock.results[0].value;
+
+		expect(encoder.copyBufferToBuffer).toHaveBeenCalledWith(buffer.buffer, 0, staging, 0, 12);
+		new Uint32Array(staging._mapped!).set([7, 8, 9]);
+		await expect(read).resolves.toEqual(new Uint32Array([7, 8, 9]));
+	});
+
+	it("read at end of buffer returns an empty typed array without copying past the end", async () => {
+		const buffer = new StorageBuffer({ dataType: "array<f32>", size: 3, canCopySrc: true });
+		const values = await buffer.read(3);
+		expect(values).toEqual(new Float32Array([]));
+		expect(device.createCommandEncoder).not.toHaveBeenCalled();
+	});
+
 	it("initializes mapped buffers from initialValue", () => {
 		const buffer = new UniformBuffer({
 			dataType: "f32",
