@@ -12,6 +12,13 @@ type MockBuffer = {
 	_mapped: ArrayBuffer | null;
 };
 
+type MockTextureView = {
+	__type: string;
+	label?: string;
+	descriptor?: GPUTextureViewDescriptor;
+	role?: "sampled" | "storage" | "default";
+};
+
 type MockTexture = {
 	width: number;
 	height: number;
@@ -24,7 +31,8 @@ type MockTexture = {
 	label?: string;
 	createView: ReturnType<typeof vi.fn>;
 	destroy: ReturnType<typeof vi.fn>;
-	_view: { __type: string; label?: string };
+	_view: MockTextureView;
+	_views: MockTextureView[];
 };
 
 type MockSampler = {
@@ -154,7 +162,6 @@ export function createMockDevice(): MockDevice {
 			const depthOrArrayLayers = Array.isArray(size)
 				? (size[2] ?? 1)
 				: (size.depthOrArrayLayers ?? 1);
-			const view = { __type: "TextureView", label: desc.label };
 			const texture: MockTexture = {
 				width,
 				height,
@@ -165,8 +172,32 @@ export function createMockDevice(): MockDevice {
 				mipLevelCount: desc.mipLevelCount ?? 1,
 				sampleCount: desc.sampleCount ?? 1,
 				label: desc.label,
-				_view: view,
-				createView: vi.fn((_viewDesc?: GPUTextureViewDescriptor) => view),
+				_view: undefined as unknown as MockTextureView,
+				_views: [],
+				createView: vi.fn((viewDesc?: GPUTextureViewDescriptor) => {
+					const hasExplicitMipWindow =
+						!!viewDesc
+						&& (
+							Object.prototype.hasOwnProperty.call(viewDesc, "mipLevelCount")
+							|| Object.prototype.hasOwnProperty.call(viewDesc, "baseMipLevel")
+						);
+					const isStorageView =
+						hasExplicitMipWindow
+						&& (viewDesc!.mipLevelCount ?? 1) === 1
+						&& (viewDesc!.baseMipLevel ?? 0) === 0;
+					const view: MockTextureView = {
+						__type: "TextureView",
+						label: viewDesc?.label ?? desc.label,
+						descriptor: viewDesc ? { ...viewDesc } : undefined,
+						role: isStorageView ? "storage" : "sampled",
+					};
+					texture._views.push(view);
+					// First view remains the canonical `_view` for existing tests.
+					if (!texture._view) {
+						texture._view = view;
+					}
+					return view;
+				}),
 				destroy: vi.fn(),
 			};
 			textures.push(texture);

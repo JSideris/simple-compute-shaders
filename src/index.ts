@@ -7,9 +7,11 @@ export { default as ComputeShader } from './compute-shader';
 export { ShaderBuffer, StorageBuffer, UniformBuffer, IndirectBuffer } from './shader-buffer';
 export { ShaderTexture } from './shader-texture';
 export { ShaderSampler } from './shader-sampler';
+export { PingPongTexturePair } from './ping-pong-texture-pair';
 export type { BaseShaderProps, BindingDef, BindingGroupDef, BindingType } from './shader-types';
 export type { ComputeShaderProps } from './compute-shader';
 export type { RenderShader2dProps } from './render-shader-2d';
+export type { ShaderBindingResource } from './shader';
 export type {
 	BufferProps,
 	StructField,
@@ -28,7 +30,9 @@ export type {
 	TextureProps,
 	StorageTextureAccess,
 	GpuStorageTextureAccess,
+	TextureBindingRole,
 } from './shader-texture';
+export type { PingPongTexturePairProps } from './ping-pong-texture-pair';
 export type { SamplerProps } from './shader-sampler';
 export {
 	ShaderCompilationError,

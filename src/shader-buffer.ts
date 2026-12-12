@@ -451,6 +451,7 @@ export abstract class ShaderBuffer {
 	private _owningDevice: GPUDevice;
 	private _deviceLost = false;
 	private _unsubscribeDeviceLost: (() => void) | null = null;
+	private _usageFlags = 0;
 
 	constructor(mainUsage: number, props: BufferProps) {
 
@@ -469,6 +470,7 @@ export abstract class ShaderBuffer {
 		if (this.props.canCopySrc) bufferUsage |= GPUBufferUsage.COPY_SRC;
 		if (this.props.canCopyDst) bufferUsage |= GPUBufferUsage.COPY_DST;
 		if (this.props.canQueryResolve) bufferUsage |= GPUBufferUsage.QUERY_RESOLVE;
+		this._usageFlags = bufferUsage;
 
 		// Handle struct-specific logic
 		if (this.props.dataType === "struct") {
@@ -759,6 +761,14 @@ export abstract class ShaderBuffer {
 				"WebGPU device was lost. Recreate this buffer after calling Shader.initialize()."
 			);
 		}
+	}
+
+	/** Actual GPUBufferUsage flags for the underlying buffer. */
+	getUsageFlags(): number {
+		if (this.buffer && typeof (this.buffer as GPUBuffer).usage === "number") {
+			return Number((this.buffer as GPUBuffer).usage);
+		}
+		return this._usageFlags;
 	}
 
 	private _destroyStagingBuffer(): void {
