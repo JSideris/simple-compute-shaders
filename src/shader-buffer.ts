@@ -93,9 +93,9 @@ export type BufferProps = {
 		dataType: WgslPrimative | WgslVec | WgslMatrix | WgslAtomic | WgslSampler;
 
 	} | {
-		dataType: WgslArray | WgslTexture;
+		dataType: WgslArray;
 		/**
-		 * The number of elements (or texels) in the buffer.
+		 * The number of elements in the buffer.
 		 */
 		size: number,
 	} | {
@@ -142,11 +142,6 @@ function calculateBufferSize(props: {
 		if (!elementType) throw new Error(`Invalid array type: ${props.dataType}`);
 		if (!props.size) throw new Error("Size must be provided for array types");
 		return getTypeStride(elementType, undefined, props.uniform ?? false) * props.size;
-	}
-
-	if (props.dataType.startsWith("texture_2d")) {
-		// Assuming each texel is represented by the primitive type, which is typically 4 bytes per channel
-		return 4 * (props.size ?? 1);
 	}
 
 	return getTypeSize(props.dataType);

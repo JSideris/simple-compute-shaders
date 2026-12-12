@@ -12,8 +12,24 @@ type MockBuffer = {
 	_mapped: ArrayBuffer | null;
 };
 
+type MockTexture = {
+	width: number;
+	height: number;
+	depthOrArrayLayers: number;
+	format: string;
+	usage: number;
+	dimension: string;
+	mipLevelCount: number;
+	sampleCount: number;
+	label?: string;
+	createView: ReturnType<typeof vi.fn>;
+	destroy: ReturnType<typeof vi.fn>;
+	_view: { __type: string; label?: string };
+};
+
 export type MockDevice = {
 	createBuffer: ReturnType<typeof vi.fn>;
+	createTexture: ReturnType<typeof vi.fn>;
 	createBindGroupLayout: ReturnType<typeof vi.fn>;
 	createBindGroup: ReturnType<typeof vi.fn>;
 	createShaderModule: ReturnType<typeof vi.fn>;
@@ -26,9 +42,11 @@ export type MockDevice = {
 	queue: {
 		submit: ReturnType<typeof vi.fn>;
 		writeBuffer: ReturnType<typeof vi.fn>;
+		writeTexture: ReturnType<typeof vi.fn>;
 	};
 	lost: Promise<GPUDeviceLostInfo>;
 	_buffers: MockBuffer[];
+	_textures: MockTexture[];
 	_lastComputePass: {
 		setPipeline: ReturnType<typeof vi.fn>;
 		setBindGroup: ReturnType<typeof vi.fn>;
@@ -71,11 +89,13 @@ function installGpuConstants(): void {
 
 export function createMockDevice(): MockDevice {
 	const buffers: MockBuffer[] = [];
+	const textures: MockTexture[] = [];
 	let lastComputePass: MockDevice["_lastComputePass"] = null;
 	let lastRenderPass: MockDevice["_lastRenderPass"] = null;
 
 	const device: MockDevice = {
 		_buffers: buffers,
+		_textures: textures,
 		_lastComputePass: null,
 		_lastRenderPass: null,
 		createBuffer: vi.fn(({ size, usage, mappedAtCreation, label }: {
@@ -108,6 +128,39 @@ export function createMockDevice(): MockDevice {
 			};
 			buffers.push(buffer);
 			return buffer;
+		}),
+		createTexture: vi.fn((desc: {
+			size: GPUExtent3DStrict | number[];
+			format: string;
+			usage: number;
+			dimension?: string;
+			mipLevelCount?: number;
+			sampleCount?: number;
+			label?: string;
+		}) => {
+			const size = desc.size as { width?: number; height?: number; depthOrArrayLayers?: number } | number[];
+			const width = Array.isArray(size) ? size[0] : (size.width ?? 1);
+			const height = Array.isArray(size) ? (size[1] ?? 1) : (size.height ?? 1);
+			const depthOrArrayLayers = Array.isArray(size)
+				? (size[2] ?? 1)
+				: (size.depthOrArrayLayers ?? 1);
+			const view = { __type: "TextureView", label: desc.label };
+			const texture: MockTexture = {
+				width,
+				height,
+				depthOrArrayLayers,
+				format: desc.format,
+				usage: desc.usage,
+				dimension: desc.dimension ?? "2d",
+				mipLevelCount: desc.mipLevelCount ?? 1,
+				sampleCount: desc.sampleCount ?? 1,
+				label: desc.label,
+				_view: view,
+				createView: vi.fn((_viewDesc?: GPUTextureViewDescriptor) => view),
+				destroy: vi.fn(),
+			};
+			textures.push(texture);
+			return texture;
 		}),
 		createBindGroupLayout: vi.fn((desc) => ({ __type: "BindGroupLayout", desc, label: desc?.label })),
 		createBindGroup: vi.fn((desc) => ({ __type: "BindGroup", desc, label: desc?.label })),
@@ -154,6 +207,7 @@ export function createMockDevice(): MockDevice {
 		queue: {
 			submit: vi.fn(),
 			writeBuffer: vi.fn(),
+			writeTexture: vi.fn(),
 		},
 		lost: new Promise<GPUDeviceLostInfo>(() => {}),
 	};
