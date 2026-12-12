@@ -1,0 +1,117 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Shader } from "../src/shader";
+import { UniformBuffer } from "../src/shader-buffer";
+import ComputeShader from "../src/compute-shader";
+import { setupShaderWithMockDevice, type MockDevice } from "./webgpu-mock";
+
+describe("Shader", () => {
+	let device: MockDevice;
+
+	beforeEach(async () => {
+		device = await setupShaderWithMockDevice();
+	});
+
+	afterEach(() => {
+		Shader.resetForTests();
+		vi.restoreAllMocks();
+	});
+
+	it("initializes the WebGPU adapter and device once", async () => {
+		expect(Shader.isInitialized).toBe(true);
+		expect(Shader.device).toBe(device);
+		expect(Shader.presentationFormat).toBe("bgra8unorm");
+
+		await Shader.initialize();
+		expect(navigator.gpu.requestAdapter).toHaveBeenCalledTimes(1);
+	});
+
+	it("throws when constructing a shader before initialize", () => {
+		Shader.resetForTests();
+		expect(
+			() =>
+				new ComputeShader({
+					code: "@compute @workgroup_size(1) fn main() {}",
+					workgroupCount: [1, 1, 1],
+					bindingLayouts: [],
+				})
+		).toThrow(/Call Shader\.initialize\(\)/);
+	});
+
+	it("rejects invalid built-in buffer names", () => {
+		expect(
+			() =>
+				new ComputeShader({
+					code: "@compute @workgroup_size(1) fn main() {}",
+					workgroupCount: [1, 1],
+					bindingLayouts: [],
+					timeBufferName: "var",
+				})
+		).toThrow(/Invalid timeBufferName/);
+	});
+
+	it("rejects binding groups with missing buffer references", () => {
+		expect(
+			() =>
+				new ComputeShader({
+					code: "@compute @workgroup_size(1) fn main() {}",
+					workgroupCount: [1, 1],
+					bindingLayouts: [
+						{
+							default: [
+								{
+									type: "uniform",
+									name: "u",
+									binding: undefined as unknown as UniformBuffer,
+								},
+							],
+						},
+					],
+					useTimeBuffer: false,
+					useExecutionCountBuffer: false,
+				})
+		).toThrow(/has no binding/);
+	});
+
+	it("rejects incompatible binding layouts across groups", () => {
+		const a = new UniformBuffer({ dataType: "f32" });
+		const b = new UniformBuffer({ dataType: "u32" });
+		expect(
+			() =>
+				new ComputeShader({
+					code: "@compute @workgroup_size(1) fn main() {}",
+					workgroupCount: [1, 1],
+					bindingLayouts: [
+						{
+							g1: [{ type: "uniform", name: "u", binding: a }],
+							g2: [{ type: "uniform", name: "u", binding: b }],
+						},
+					],
+					useTimeBuffer: false,
+					useExecutionCountBuffer: false,
+				})
+		).toThrow(/baseType mismatch/);
+	});
+
+	it("injects binding prelude and obfuscated names into shader code", () => {
+		const buffer = new UniformBuffer({ dataType: "f32" });
+		new ComputeShader({
+			code: [
+				"//#!binding particles p_obf",
+				"@compute @workgroup_size(1) fn main() {}",
+			],
+			workgroupCount: [1, 1, 1],
+			bindingLayouts: [
+				{
+					default: [{ type: "uniform", name: "particles", binding: buffer }],
+				},
+			],
+			useTimeBuffer: false,
+			useExecutionCountBuffer: false,
+		});
+
+		const moduleCall = device.createShaderModule.mock.calls[0][0];
+		expect(moduleCall.code).toContain("@group(0) @binding(0)");
+		expect(moduleCall.code).toContain("p_obf");
+		expect(moduleCall.code).not.toContain(" var<uniform> particles:");
+	});
+});

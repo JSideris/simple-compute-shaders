@@ -1,7 +1,7 @@
 import { Shader } from "./shader";
 import { UniformBuffer } from "./shader-buffer";
-import type { BaseShaderProps } from "./shader-types";
-import { getCurrentTime, isValidWebGpuVarName } from "./util";
+import type { BaseShaderProps, BindingDef } from "./shader-types";
+import { isValidWebGpuVarName } from "./util";
 
 const defaultVertexShader = /*WGSL*/`
 struct VertexOutput {
@@ -49,18 +49,17 @@ export type RenderShader2dProps = BaseShaderProps & {
 );
 
 export default class RenderShader2d extends Shader{
-	pipeline: GPURenderPipeline;
-	// private renderPassDescriptor: GPURenderPassDescriptor;
+	pipeline!: GPURenderPipeline;
 	props: RenderShader2dProps;
-	vertexBuffer: GPUBuffer;
-	widthBuffer: UniformBuffer;
-	heightBuffer: UniformBuffer;
-	sizeVectorBuffer: UniformBuffer;
+	vertexBuffer?: GPUBuffer;
+	widthBuffer?: UniformBuffer;
+	heightBuffer?: UniformBuffer;
+	sizeVectorBuffer?: UniformBuffer;
 
 	
 	private lastHeight: number = -1;
 	private lastWidth: number = -1;
-	private canvasContext: GPUCanvasContext;
+	private canvasContext!: GPUCanvasContext;
 
 	constructor(props: RenderShader2dProps){
 		super(props);
@@ -90,39 +89,13 @@ export default class RenderShader2d extends Shader{
 			}
 		}
 
-		{ // Internal binding layout.
-			if(this.props.useTimeBuffer){
-				this.timeBuffer = new UniformBuffer({
-					dataType: "f32",
-					canCopyDst: true
-				});
-			}
-			if(this.props.useExecutionCountBuffer){
-				this.executionCountBuffer = new UniformBuffer({
-					dataType: "u32",
-					canCopyDst: true
-				});
-			}
+		{ // Internal binding layout (time / count / optional canvas size).
+			const extraBindings: BindingDef[] = [];
 
-			if(this.timeBuffer || this.executionCountBuffer){
-				let bindings = [];
-
-				if(this.timeBuffer){
-					bindings.push({
-						type: "uniform",
-						name: this.props.timeBufferName,
-						binding: this.timeBuffer
-					});
-				}
-				if(this.executionCountBuffer){
-					bindings.push({
-						type: "uniform",
-						name: this.props.executionCountBufferName,
-						binding: this.executionCountBuffer
-					});
-				}
-
-				if(props.sizeBufferStyle == "floats"){
+			// Preserve prior semantics: canvas-size uniforms are only attached
+			// when at least one of the built-in time/count buffers is enabled.
+			if (this.props.useTimeBuffer || this.props.useExecutionCountBuffer) {
+				if (this.props.sizeBufferStyle == "floats") {
 					this.widthBuffer = new UniformBuffer({
 						dataType: "f32",
 						canCopyDst: true
@@ -131,36 +104,34 @@ export default class RenderShader2d extends Shader{
 						dataType: "f32",
 						canCopyDst: true
 					});
-					bindings.push({
+					extraBindings.push({
 						type: "uniform",
-						name: this.props["canvasWidthName"] || "canvas_width",
+						name: this.props.canvasWidthName || "canvas_width",
 						binding: this.widthBuffer
 					});
-					bindings.push({
+					extraBindings.push({
 						type: "uniform",
-						name: this.props["canvasHeightName"] || "canvas_height",
+						name: this.props.canvasHeightName || "canvas_height",
 						binding: this.heightBuffer
 					});
 				}
-				else if(props.sizeBufferStyle == "vector"){
+				else if (this.props.sizeBufferStyle == "vector") {
 					this.sizeVectorBuffer = new UniformBuffer({
 						dataType: "vec2<f32>",
 						canCopyDst: true
 					});
-					bindings.push({
+					extraBindings.push({
 						type: "uniform",
-						name: this.props["canvasSizeName"] || "canvas_size",
+						name: this.props.canvasSizeName || "canvas_size",
 						binding: this.sizeVectorBuffer
 					});
 				}
-				else if(props.sizeBufferStyle != "none"){
+				else if (this.props.sizeBufferStyle != "none") {
 					throw new Error("Invalid sizeBufferStyle. Must be 'floats', 'vector', or 'none'.");
 				}
-
-				this.props.bindingLayouts.push({
-					default: bindings
-				});
 			}
+
+			this._appendBuiltinUniformLayout(extraBindings);
 		}
 
 		super._setupShader(GPUShaderStage.FRAGMENT);
@@ -169,20 +140,14 @@ export default class RenderShader2d extends Shader{
 	_configurePipeline(fragmentCode: string, layouts: GPUBindGroupLayout[]): void {
 		
 		{ // Create the pipeline.
-			// let fragmentCode = extraCode + (
-			// 	typeof this.props.code === "string" ? this.props.code : this.props.code.join("\n")
-			// );
-
 			let vertexShader = Shader.device.createShaderModule({ code: defaultVertexShader });
 			let fragmentShader = Shader.device.createShaderModule({ code: fragmentCode });
 
 			this.pipeline = Shader.device.createRenderPipeline({
-				// layout: "auto",
 				layout: Shader.device.createPipelineLayout({
 					bindGroupLayouts: layouts,
 				}),
 				primitive: {
-					// topology: 'triangle-strip',
 					topology: 'triangle-list',
 				},
 				vertex: {
@@ -207,19 +172,6 @@ export default class RenderShader2d extends Shader{
 					targets: [
 						{
 							format: Shader.presentationFormat,
-							// TODO: add blend mode support.
-							// blend: {
-							// 	color: {
-							// 		srcFactor: 'src-alpha',
-							// 		dstFactor: 'one-minus-src-alpha',
-							// 		operation: 'add',
-							// 	},
-							// 	alpha: {
-							// 		srcFactor: 'src-alpha',
-							// 		dstFactor: 'one-minus-src-alpha',
-							// 		operation: 'add',
-							// 	},
-							// }
 						},
 					],
 				},
@@ -227,9 +179,8 @@ export default class RenderShader2d extends Shader{
 			});
 		}
 
-		// this.canvas = props.canvas;
 		{ // Get and configure the canvas context.
-			let context = this.props.canvas.getContext('webgpu') as GPUCanvasContext;
+			let context = this.props.canvas.getContext('webgpu') as GPUCanvasContext | null;
 			if(!context){
 				throw new Error("Failed to get a webgpu canvas context.");
 			}
@@ -237,7 +188,6 @@ export default class RenderShader2d extends Shader{
 				device: Shader.device,
 				format: Shader.presentationFormat,
 				alphaMode: 'premultiplied',
-				// usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST
 			});
 			this.canvasContext = context;
 		}
@@ -263,11 +213,6 @@ export default class RenderShader2d extends Shader{
 	
 			new Float32Array(this.vertexBuffer.getMappedRange()).set(quadVertices);
 			this.vertexBuffer.unmap();
-			
-			// let commandEncoder = Shader.device.createCommandEncoder();
-			// let passEncoder = commandEncoder.beginRenderPass(this.renderPassDescriptor);
-			// passEncoder.setPipeline(this.pipeline as GPURenderPipeline);
-			// passEncoder.setVertexBuffer(0, vertexBuffer);
 		}
 	}
 
@@ -288,17 +233,8 @@ export default class RenderShader2d extends Shader{
 			)) {
 				this.sizeVectorBuffer.write(new Float32Array([this.props.canvas.width, this.props.canvas.height]));
 			}
-			
-			if(this.props.useExecutionCountBuffer) this.executionCountBuffer.write(new Uint32Array([this.executionCount++]));
-			if(this.props.useTimeBuffer) {
-				// Time in seconds:
-				let now = getCurrentTime();
-				if(!this.lastTime) this.lastTime = now;
-				this.time += now - this.lastTime;
-				this.lastTime = now;
 
-				this.timeBuffer.write(new Float32Array([this.time]));
-			}
+			this._updateBuiltinTimeAndCountBuffers();
 		}
 
 		// This needs to be recreated each frame because the texture is lost after each pass.
@@ -321,16 +257,10 @@ export default class RenderShader2d extends Shader{
 
 		passEncoder.setVertexBuffer(0, this.vertexBuffer);
 
-		for(let i = 0; i < this._bindGroupsByLayout.length; i++){
-			let bl = this._bindGroupsByLayout[i];
-			let groupToSet: GPUBindGroup = bl[props?.bindGroups?.[i] ? props?.bindGroups?.[i] : Object.keys(bl)[0]];
-
-			if(!groupToSet){
-				console.warn(`Bind group ${props?.bindGroups?.[i] ? props?.bindGroups?.[i] : Object.keys(bl)[0]} not found for layout ${i}.`);
-				continue;
-			}
-			passEncoder.setBindGroup(i, groupToSet);
-		}
+		this._applyBindGroups(
+			(index, group) => passEncoder.setBindGroup(index, group),
+			props?.bindGroups
+		);
 
 		passEncoder.draw(6);
 		passEncoder.end();
@@ -342,18 +272,20 @@ export default class RenderShader2d extends Shader{
 	dispose(): void {
 		if(this.widthBuffer){
 			this.widthBuffer.dispose();
-			this.widthBuffer = null;
+			this.widthBuffer = undefined;
 		}
 		if(this.heightBuffer){
 			this.heightBuffer.dispose();
-			this.heightBuffer = null;
+			this.heightBuffer = undefined;
 		}
 		if(this.sizeVectorBuffer){
 			this.sizeVectorBuffer.dispose();
-			this.sizeVectorBuffer = null;
+			this.sizeVectorBuffer = undefined;
 		}
-		this.vertexBuffer.destroy();
-		this.vertexBuffer = null;
+		if (this.vertexBuffer) {
+			this.vertexBuffer.destroy();
+		}
+		this.vertexBuffer = undefined;
 
 		super.dispose();
 	}

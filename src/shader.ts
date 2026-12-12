@@ -1,5 +1,11 @@
-import { ShaderBuffer, UniformBuffer } from "./shader-buffer";
+import { UniformBuffer } from "./shader-buffer";
 import type { BaseShaderProps, BindingDef } from "./shader-types";
+import {
+	advanceBuiltinTime,
+	buildBuiltinUniformBindings,
+	nextExecutionCount,
+	selectBindGroup,
+} from "./shader-helpers";
 import { isValidWebGpuVarName } from "./util";
 
 var shaderInitialized = false;
@@ -8,10 +14,9 @@ export abstract class Shader {
 	static device: GPUDevice;
 	static presentationFormat: GPUTextureFormat;
 	static adapter: GPUAdapter;
-	// allBindingGroupNames: any[];
 
-	executionCountBuffer: UniformBuffer;
-	timeBuffer: UniformBuffer;
+	executionCountBuffer?: UniformBuffer;
+	timeBuffer?: UniformBuffer;
 	executionCount = 0;
 	time = 0;
 	lastTime = 0;
@@ -20,21 +25,32 @@ export abstract class Shader {
 		return shaderInitialized;
 	};
 
+	/** @internal Resets static WebGPU state between unit tests. */
+	static resetForTests() {
+		shaderInitialized = false;
+		Shader.device = undefined as unknown as GPUDevice;
+		Shader.adapter = undefined as unknown as GPUAdapter;
+		Shader.presentationFormat = undefined as unknown as GPUTextureFormat;
+	}
+
 	static async initialize() {
 		if (Shader.isInitialized) return;
 		shaderInitialized = true;
 
 		
 		Shader.presentationFormat = navigator.gpu.getPreferredCanvasFormat();
-		Shader.adapter = await navigator.gpu.requestAdapter();
+		const adapter = await navigator.gpu.requestAdapter();
 
-		if (!Shader.adapter) {
+		if (!adapter) {
+			shaderInitialized = false;
 			throw new Error("Failed to initialize WebGPU adapter. Ensure your system and browser support WebGPU.");
 		}
+		Shader.adapter = adapter;
 
 		Shader.device = await Shader.adapter.requestDevice();
 
 		if (!Shader.device) {
+			shaderInitialized = false;
 			throw new Error("Failed to acquire a WebGPU device.");
 		}
 
@@ -48,8 +64,8 @@ export abstract class Shader {
 	}
 
 	_bindGroupsByLayout: Record<string, GPUBindGroup>[] = [];
-	_lastBindGroup: string;
-	pipeline: GPUComputePipeline | GPURenderPipeline;
+	_lastBindGroup: string = "";
+	pipeline!: GPUComputePipeline | GPURenderPipeline;
 	props: BaseShaderProps;
 
 	constructor(props: BaseShaderProps) {
@@ -107,11 +123,69 @@ export abstract class Shader {
 				}
 			}
 
-			if(this.props.useExecutionCountBuffer && !isValidWebGpuVarName(this.props.executionCountBufferName)){
+			if(this.props.useExecutionCountBuffer && !isValidWebGpuVarName(this.props.executionCountBufferName as string)){
 				throw new Error("Invalid executionCountBufferName. Must be a valid WGSL variable name.");
 			}
-			if(this.props.useTimeBuffer && !isValidWebGpuVarName(this.props.timeBufferName)){
+			if(this.props.useTimeBuffer && !isValidWebGpuVarName(this.props.timeBufferName as string)){
 				throw new Error("Invalid timeBufferName. Must be a valid WGSL variable name.");
+			}
+		}
+	}
+
+	/**
+	 * Creates built-in time / execution-count uniform buffers and appends them
+	 * (plus any extra bindings) as a trailing default bind-group layout.
+	 */
+	protected _appendBuiltinUniformLayout(extraBindings: BindingDef[] = []): void {
+		if (this.props.useTimeBuffer) {
+			this.timeBuffer = new UniformBuffer({
+				dataType: "f32",
+				canCopyDst: true,
+			});
+		}
+		if (this.props.useExecutionCountBuffer) {
+			this.executionCountBuffer = new UniformBuffer({
+				dataType: "u32",
+				canCopyDst: true,
+			});
+		}
+
+		const bindings = buildBuiltinUniformBindings({
+			timeBuffer: this.timeBuffer,
+			executionCountBuffer: this.executionCountBuffer,
+			timeBufferName: this.props.timeBufferName,
+			executionCountBufferName: this.props.executionCountBufferName,
+			extraBindings,
+		});
+
+		if (bindings) {
+			this.props.bindingLayouts.push({
+				default: bindings,
+			});
+		}
+	}
+
+	/** Writes the built-in time and execution-count uniforms for a pass/dispatch. */
+	protected _updateBuiltinTimeAndCountBuffers(): void {
+		if (this.props.useExecutionCountBuffer && this.executionCountBuffer) {
+			this.executionCountBuffer.write(
+				new Uint32Array([nextExecutionCount(this)])
+			);
+		}
+		if (this.props.useTimeBuffer && this.timeBuffer) {
+			this.timeBuffer.write(new Float32Array([advanceBuiltinTime(this)]));
+		}
+	}
+
+	/** Applies resolved bind groups to a compute or render pass encoder. */
+	protected _applyBindGroups(
+		setBindGroup: (index: number, group: GPUBindGroup) => void,
+		bindGroups?: Record<number, string>
+	): void {
+		for (let i = 0; i < this._bindGroupsByLayout.length; i++) {
+			const group = selectBindGroup(this._bindGroupsByLayout[i], i, bindGroups);
+			if (group) {
+				setBindGroup(i, group);
 			}
 		}
 	}
@@ -219,7 +293,7 @@ export abstract class Shader {
 						let nameToUse = bindingMap[originalName] || originalName;
 
 						// Extract the data type (unchanged from your original code)
-						let dataType: string = bg[b].binding?.dataType;
+						let dataType: string | undefined = bg[b].binding?.dataType;
 					
 						if (dataType === "struct") {
 							// Instead of using struct as the data type, we use the name of the struct.
