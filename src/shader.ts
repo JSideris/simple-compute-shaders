@@ -198,6 +198,8 @@ export abstract class Shader {
 	protected _preludeLineCount = 0;
 	protected _pendingModules: PendingShaderModule[] = [];
 	private _compilationError: Error | null = null;
+	/** True after {@link ready} resolves successfully (encodePass requires this). */
+	protected _readySettled = false;
 
 	constructor(props: BaseShaderProps) {
 
@@ -309,6 +311,28 @@ export abstract class Shader {
 		}
 	}
 
+	/**
+	 * Encoder-ordered built-in uniform updates for multi-pass recording.
+	 * Uses staging + `copyBufferToBuffer` so each pass keeps its own values
+	 * when several encodes share one `GPUCommandEncoder` / submit.
+	 */
+	protected _updateBuiltinTimeAndCountBuffersEncoded(
+		commandEncoder: GPUCommandEncoder
+	): void {
+		if (this.props.useExecutionCountBuffer && this.executionCountBuffer) {
+			this.executionCountBuffer.writeEncoded(
+				commandEncoder,
+				new Uint32Array([nextExecutionCount(this)])
+			);
+		}
+		if (this.props.useTimeBuffer && this.timeBuffer) {
+			this.timeBuffer.writeEncoded(
+				commandEncoder,
+				new Float32Array([advanceBuiltinTime(this)])
+			);
+		}
+	}
+
 	/** Applies resolved bind groups to a compute or render pass encoder. */
 	protected _applyBindGroups(
 		setBindGroup: (index: number, group: GPUBindGroup) => void,
@@ -328,11 +352,16 @@ export abstract class Shader {
 	 * unhandled rejection; the same promise still rejects for awaiters.
 	 */
 	protected _beginReady(task: () => Promise<void>): void {
-		this.ready = task().catch((err: unknown) => {
-			const error = err instanceof Error ? err : new Error(String(err));
-			this._compilationError = error;
-			throw error;
-		});
+		this._readySettled = false;
+		this.ready = task()
+			.then(() => {
+				this._readySettled = true;
+			})
+			.catch((err: unknown) => {
+				const error = err instanceof Error ? err : new Error(String(err));
+				this._compilationError = error;
+				throw error;
+			});
 		this.ready.catch(() => {});
 	}
 
@@ -352,6 +381,19 @@ export abstract class Shader {
 		if (!Shader.isInitialized || Shader.device !== this._owningDevice) {
 			throw new Error(
 				"WebGPU device was lost. Recreate this shader after calling Shader.initialize()."
+			);
+		}
+	}
+
+	/**
+	 * encodePass requires {@link ready} to have settled so callers don't record
+	 * into a pipeline that may still fail validation asynchronously.
+	 */
+	protected _throwIfNotReadyForEncoding(): void {
+		this._throwIfFailed();
+		if (!this._readySettled) {
+			throw new Error(
+				"Shader is not ready. Await shader.ready before encoding passes."
 			);
 		}
 	}

@@ -1,4 +1,5 @@
 import { Shader } from "./shader";
+import { retainPassStaging } from "./pass-recording";
 
 export type WgslPrimative = `${"u" | "f" | "i"}32` | "bool";
 export type WgslAtomic = `atomic<${"u32"|"i32"}>`;
@@ -838,6 +839,62 @@ export abstract class ShaderBuffer {
 
 		const offsetBytes = offset * this.sizeBytes / this.sizeElements;
 		Shader.device.queue.writeBuffer(gpuBuffer, offsetBytes, this.needsSerialization() ? this.serializeValues(value) : value as BufferSource);
+	}
+
+	/**
+	 * Schedule a CPU→GPU write that becomes visible to subsequent commands in
+	 * `commandEncoder` via `copyBufferToBuffer`.
+	 *
+	 * Unlike {@link write} (`queue.writeBuffer` on the live buffer), this keeps
+	 * per-pass values correct when multiple encodes share one encoder/submit:
+	 * each call gets its own staging buffer, so later writes cannot clobber
+	 * earlier GPU copies.
+	 */
+	writeEncoded(
+		commandEncoder: GPUCommandEncoder,
+		value: Float32Array | Uint32Array | Int32Array,
+		offset = 0
+	): void {
+		if (!this.props.canCopyDst) {
+			throw new Error("Buffer is not writable. Set `canCopyDst` to `true` in the buffer props.");
+		}
+		this._assertUsable();
+		const gpuBuffer = this.buffer!;
+
+		let payload: BufferSource;
+		let offsetBytes: number;
+		if (this.dataType === "struct") {
+			const elementsPerStruct = this.getFieldElementCount("struct", this.structFields);
+			if (elementsPerStruct === 0) {
+				throw new Error("Cannot write to a struct buffer with no fields.");
+			}
+			if (value.length % elementsPerStruct !== 0) {
+				throw new Error(
+					`Struct write length (${value.length}) must be a multiple of ${elementsPerStruct} values per struct.`
+				);
+			}
+			const count = value.length / elementsPerStruct;
+			payload = this.serializeStructFromArray(value, this.structFields!, count);
+			offsetBytes = offset * this.getStructStride();
+		} else {
+			payload = this.needsSerialization()
+				? this.serializeValues(value)
+				: value as BufferSource;
+			offsetBytes = offset * this.sizeBytes / this.sizeElements;
+		}
+
+		const byteLength = ArrayBuffer.isView(payload)
+			? payload.byteLength
+			: (payload as ArrayBuffer).byteLength;
+
+		const staging = Shader.device.createBuffer({
+			size: byteLength,
+			usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+			label: "ShaderBuffer:encode-staging",
+		});
+		Shader.device.queue.writeBuffer(staging, 0, payload);
+		commandEncoder.copyBufferToBuffer(staging, 0, gpuBuffer, offsetBytes, byteLength);
+		retainPassStaging(commandEncoder, staging);
 	}
 
 	// /**

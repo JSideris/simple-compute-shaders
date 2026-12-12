@@ -41,6 +41,34 @@ type MockSampler = {
 	label?: string;
 };
 
+export type MockComputePass = {
+	setPipeline: ReturnType<typeof vi.fn>;
+	setBindGroup: ReturnType<typeof vi.fn>;
+	dispatchWorkgroups: ReturnType<typeof vi.fn>;
+	end: ReturnType<typeof vi.fn>;
+};
+
+export type MockRenderPass = {
+	setPipeline: ReturnType<typeof vi.fn>;
+	setBindGroup: ReturnType<typeof vi.fn>;
+	setVertexBuffer: ReturnType<typeof vi.fn>;
+	draw: ReturnType<typeof vi.fn>;
+	end: ReturnType<typeof vi.fn>;
+};
+
+export type MockPassRecord =
+	| { type: "compute"; pass: MockComputePass }
+	| { type: "render"; pass: MockRenderPass; descriptor: GPURenderPassDescriptor };
+
+export type MockCommandEncoder = {
+	beginComputePass: ReturnType<typeof vi.fn>;
+	beginRenderPass: ReturnType<typeof vi.fn>;
+	copyBufferToBuffer: ReturnType<typeof vi.fn>;
+	finish: ReturnType<typeof vi.fn>;
+	_passes: MockPassRecord[];
+	_copyBufferToBufferCalls: unknown[][];
+};
+
 export type MockDevice = {
 	createBuffer: ReturnType<typeof vi.fn>;
 	createTexture: ReturnType<typeof vi.fn>;
@@ -63,20 +91,13 @@ export type MockDevice = {
 	_buffers: MockBuffer[];
 	_textures: MockTexture[];
 	_samplers: MockSampler[];
-	_lastComputePass: {
-		setPipeline: ReturnType<typeof vi.fn>;
-		setBindGroup: ReturnType<typeof vi.fn>;
-		dispatchWorkgroups: ReturnType<typeof vi.fn>;
-		end: ReturnType<typeof vi.fn>;
-	} | null;
-	_lastRenderPass: {
-		setPipeline: ReturnType<typeof vi.fn>;
-		setBindGroup: ReturnType<typeof vi.fn>;
-		setVertexBuffer: ReturnType<typeof vi.fn>;
-		draw: ReturnType<typeof vi.fn>;
-		end: ReturnType<typeof vi.fn>;
-	} | null;
+	_encoders: MockCommandEncoder[];
+	_passHistory: MockPassRecord[];
+	_lastEncoder: MockCommandEncoder | null;
+	_lastComputePass: MockComputePass | null;
+	_lastRenderPass: MockRenderPass | null;
 	_lastRenderPassDescriptor: GPURenderPassDescriptor | null;
+	_mapAsyncCalls: number;
 };
 
 function installGpuConstants(): void {
@@ -108,17 +129,24 @@ export function createMockDevice(): MockDevice {
 	const buffers: MockBuffer[] = [];
 	const textures: MockTexture[] = [];
 	const samplers: MockSampler[] = [];
-	let lastComputePass: MockDevice["_lastComputePass"] = null;
-	let lastRenderPass: MockDevice["_lastRenderPass"] = null;
+	const encoders: MockCommandEncoder[] = [];
+	const passHistory: MockPassRecord[] = [];
+	let lastComputePass: MockComputePass | null = null;
+	let lastRenderPass: MockRenderPass | null = null;
 	let lastRenderPassDescriptor: GPURenderPassDescriptor | null = null;
+	let mapAsyncCalls = 0;
 
 	const device: MockDevice = {
 		_buffers: buffers,
 		_textures: textures,
 		_samplers: samplers,
+		_encoders: encoders,
+		_passHistory: passHistory,
+		_lastEncoder: null,
 		_lastComputePass: null,
 		_lastRenderPass: null,
 		_lastRenderPassDescriptor: null,
+		_mapAsyncCalls: 0,
 		createBuffer: vi.fn(({ size, usage, mappedAtCreation, label }: {
 			size: number;
 			usage: number;
@@ -144,6 +172,8 @@ export function createMockDevice(): MockDevice {
 				}),
 				destroy: vi.fn(),
 				mapAsync: vi.fn(async () => {
+					mapAsyncCalls += 1;
+					device._mapAsyncCalls = mapAsyncCalls;
 					buffer._mapped = new ArrayBuffer(buffer.size);
 				}),
 			};
@@ -229,11 +259,11 @@ export function createMockDevice(): MockDevice {
 		pushErrorScope: vi.fn(),
 		popErrorScope: vi.fn(async () => null),
 		createCommandEncoder: vi.fn(() => {
-			lastComputePass = null;
-			lastRenderPass = null;
-			lastRenderPassDescriptor = null;
-			device._lastRenderPassDescriptor = null;
-			return {
+			const encoderPasses: MockPassRecord[] = [];
+			const copyCalls: unknown[][] = [];
+			const encoder: MockCommandEncoder = {
+				_passes: encoderPasses,
+				_copyBufferToBufferCalls: copyCalls,
 				beginComputePass: vi.fn(() => {
 					lastComputePass = {
 						setPipeline: vi.fn(),
@@ -242,6 +272,9 @@ export function createMockDevice(): MockDevice {
 						end: vi.fn(),
 					};
 					device._lastComputePass = lastComputePass;
+					const record: MockPassRecord = { type: "compute", pass: lastComputePass };
+					encoderPasses.push(record);
+					passHistory.push(record);
 					return lastComputePass;
 				}),
 				beginRenderPass: vi.fn((descriptor: GPURenderPassDescriptor) => {
@@ -255,11 +288,23 @@ export function createMockDevice(): MockDevice {
 						end: vi.fn(),
 					};
 					device._lastRenderPass = lastRenderPass;
+					const record: MockPassRecord = {
+						type: "render",
+						pass: lastRenderPass,
+						descriptor,
+					};
+					encoderPasses.push(record);
+					passHistory.push(record);
 					return lastRenderPass;
 				}),
-				copyBufferToBuffer: vi.fn(),
+				copyBufferToBuffer: vi.fn((...args: unknown[]) => {
+					copyCalls.push(args);
+				}),
 				finish: vi.fn(() => ({ __type: "CommandBuffer" })),
 			};
+			encoders.push(encoder);
+			device._lastEncoder = encoder;
+			return encoder;
 		}),
 		queue: {
 			submit: vi.fn(),

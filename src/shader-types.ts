@@ -7,6 +7,7 @@ import type {
 import type { ShaderSampler } from "./shader-sampler";
 import type { PingPongTexturePairProps } from "./ping-pong-texture-pair";
 import type { RenderPassOptions, RenderShader2dProps } from "./render-shader-2d";
+import type { ComputePassOptions, ComputeShaderProps } from "./compute-shader";
 
 export type BindingType =
 	| "storage"
@@ -30,6 +31,8 @@ export type {
 	RenderPassOptions,
 	RenderShader2dProps,
 	ShaderTextureRenderViewMeta,
+	ComputePassOptions,
+	ComputeShaderProps,
 };
 
 export type BindingGroupDef = Record<string, BindingDef[]>;
