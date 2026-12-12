@@ -219,6 +219,48 @@ describe("PER-1842 multiple entry points", () => {
 		expect(device.createShaderModule.mock.calls[2][0].code).toContain("fn vert_main(");
 		expect(customDesc.fragment.entryPoint).toBe("frag_main");
 	});
+
+	it("rejects invalid vertexEntryPoint identifiers", () => {
+		expect(
+			() =>
+				new RenderShader2d({
+					code: "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",
+					canvas: createMockCanvas(),
+					bindingLayouts: [],
+					vertexEntryPoint: "bad-name",
+					useTimeBuffer: false,
+					useExecutionCountBuffer: false,
+					sizeBufferStyle: "none",
+				})
+		).toThrow(/vertexEntryPoint|identifier|WGSL/i);
+	});
+
+	it("avoids struct/fn collision when vertexEntryPoint is VertexOutput", () => {
+		const shader = new RenderShader2d({
+			code: "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",
+			canvas: createMockCanvas(),
+			bindingLayouts: [],
+			vertexEntryPoint: "VertexOutput",
+			useTimeBuffer: false,
+			useExecutionCountBuffer: false,
+			sizeBufferStyle: "none",
+		});
+
+		const pipelineDesc = device.createRenderPipeline.mock.calls.at(-1)![0];
+		expect(pipelineDesc.vertex.entryPoint).toBe("VertexOutput");
+
+		const vertexCode = device.createShaderModule.mock.calls.find(
+			(call) => call[0].label?.includes(":vertex")
+		)?.[0].code as string;
+		expect(vertexCode).toContain("fn VertexOutput(");
+		// Must not declare both struct VertexOutput and fn VertexOutput.
+		expect(vertexCode).not.toMatch(/struct\s+VertexOutput\b/);
+		expect(vertexCode).toMatch(/struct\s+\w+/);
+		expect(vertexCode).toMatch(/->\s+\w+/);
+
+		expect(() => shader.pass()).not.toThrow();
+		expect(device.queue.submit).toHaveBeenCalled();
+	});
 });
 
 describe("PER-1842 blend modes", () => {

@@ -8,22 +8,36 @@ import { resolveBlendState, type BlendPreset } from "./blend";
 
 export type { BlendPreset };
 
-const defaultVertexShader = /*WGSL*/`
-struct VertexOutput {
+const DEFAULT_VERTEX_STRUCT_NAME = "VertexOutput";
+/** Used when `vertexEntryPoint` would collide with {@link DEFAULT_VERTEX_STRUCT_NAME}. */
+const FALLBACK_VERTEX_STRUCT_NAME = "ScsVertexOutput";
+
+/**
+ * Build the fullscreen-quad vertex module, renaming the output struct when the
+ * selected entry point would collide with `VertexOutput` at module scope.
+ */
+function buildDefaultVertexShader(entryPoint: string): string {
+	const structName =
+		entryPoint === DEFAULT_VERTEX_STRUCT_NAME
+			? FALLBACK_VERTEX_STRUCT_NAME
+			: DEFAULT_VERTEX_STRUCT_NAME;
+	return /*WGSL*/`
+struct ${structName} {
 	@builtin(position) Position : vec4<f32>,
 	@location(0) fragPosition: vec4<f32>,
 }
 
 @vertex
-fn main(
+fn ${entryPoint}(
 	@location(0) position : vec4<f32>,
-) -> VertexOutput {
-	var output : VertexOutput;
+) -> ${structName} {
+	var output : ${structName};
 	output.Position = position;
 	output.fragPosition = 0.5 * (position + vec4(1.0, 1.0, 1.0, 1.0));
 	return output;
 }
-`
+`;
+}
 
 /**
  * Per-pass options for {@link RenderShader2d.pass}.
@@ -210,6 +224,17 @@ export default class RenderShader2d extends Shader{
 		}
 
 		{ // Validation
+			if (this.props.vertexEntryPoint && !isValidWebGpuVarName(this.props.vertexEntryPoint)) {
+				throw new Error(
+					`Invalid vertexEntryPoint "${this.props.vertexEntryPoint}". Must be a valid WGSL identifier.`
+				);
+			}
+			if (this.props.fragmentEntryPoint && !isValidWebGpuVarName(this.props.fragmentEntryPoint)) {
+				throw new Error(
+					`Invalid fragmentEntryPoint "${this.props.fragmentEntryPoint}". Must be a valid WGSL identifier.`
+				);
+			}
+
 			if(this.props.sizeBufferStyle == "floats"){
 
 				if(this.props.canvasWidthName && !isValidWebGpuVarName(this.props.canvasWidthName)){
@@ -299,8 +324,9 @@ export default class RenderShader2d extends Shader{
 		{ // Create the pipeline.
 			const vertexLabel = `${label}:vertex`;
 			const fragmentLabel = `${label}:fragment`;
+			const vertexEntryPoint = this.props.vertexEntryPoint ?? "main";
 			let vertexShader = Shader.device.createShaderModule({
-				code: defaultVertexShader.replace("fn main(", `fn ${this.props.vertexEntryPoint ?? "main"}(`),
+				code: buildDefaultVertexShader(vertexEntryPoint),
 				label: vertexLabel,
 			});
 			let fragmentShader = Shader.device.createShaderModule({
@@ -323,7 +349,7 @@ export default class RenderShader2d extends Shader{
 
 			const vertexStage: GPUVertexState = {
 				module: vertexShader,
-				entryPoint: this.props.vertexEntryPoint ?? "main",
+				entryPoint: vertexEntryPoint,
 				buffers: [
 					{
 						arrayStride: 4 * Float32Array.BYTES_PER_ELEMENT ,
