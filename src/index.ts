@@ -7,7 +7,17 @@ export { ShaderBuffer, StorageBuffer, UniformBuffer, IndirectBuffer } from './sh
 export type { BaseShaderProps, BindingDef, BindingGroupDef } from './shader-types';
 export type { ComputeShaderProps } from './compute-shader';
 export type { RenderShader2dProps } from './render-shader-2d';
-export type { BufferProps } from './shader-buffer';
+export type {
+	BufferProps,
+	StructField,
+	WgslPrimative,
+	WgslAtomic,
+	WgslVec,
+	WgslMatrix,
+	WgslArray,
+	WgslStruct,
+	Usage,
+} from './shader-buffer';
 export {
 	ShaderCompilationError,
 	ShaderValidationError,
