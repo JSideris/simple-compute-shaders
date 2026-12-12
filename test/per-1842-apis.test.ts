@@ -191,6 +191,23 @@ describe("PER-1842 multiple entry points", () => {
 		expect(device.createComputePipeline.mock.calls[1][0].compute.entryPoint).toBe("blur_main");
 	});
 
+	it("rejects invalid ComputeShader entryPoint names", () => {
+		for (const name of ["override", "__foo", "_", "123bad", "", "bad-name"] as const) {
+			expect(
+				() =>
+					new ComputeShader({
+						code: "@compute @workgroup_size(1) fn main() {}",
+						workgroupCount: [1, 1, 1],
+						entryPoint: name,
+						bindingLayouts: [],
+						useTimeBuffer: false,
+						useExecutionCountBuffer: false,
+					}),
+				`expected rejection for entryPoint "${name}"`
+			).toThrow(/Invalid entryPoint|identifier|WGSL/i);
+		}
+	});
+
 	it("RenderShader2d uses vertexEntryPoint and fragmentEntryPoint (default main)", () => {
 		new RenderShader2d({
 			code: "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",

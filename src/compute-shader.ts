@@ -1,6 +1,7 @@
 import { Shader } from "./shader";
 import type { BaseShaderProps } from "./shader-types";
 import { releasePassRecording } from "./pass-recording";
+import { isValidWebGpuVarName } from "./util";
 import {
 	dispatchSize,
 	normalizeWorkgroupSize,
@@ -37,12 +38,18 @@ export default class ComputeShader extends Shader{
 	constructor(props: ComputeShaderProps){
 		super(props);
 		this.workgroupSize = normalizeWorkgroupSize(props.workgroupSize);
+		const entryPoint = props.entryPoint ?? "main";
+		if (!isValidWebGpuVarName(entryPoint)) {
+			throw new Error(
+				`Invalid entryPoint "${entryPoint}". Must be a valid WGSL identifier.`
+			);
+		}
 		// Keep the defensive clone from Shader; only narrow and copy workgroupCount.
 		this.props = {
 			...this.props,
 			workgroupCount: [...props.workgroupCount] as ComputeShaderProps["workgroupCount"],
 			workgroupSize: this.workgroupSize,
-			entryPoint: props.entryPoint ?? "main",
+			entryPoint,
 		};
 		this._shaderLabel = props.label ?? "ComputeShader";
 
