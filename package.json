@@ -14,20 +14,24 @@
   },
   "files": [
     "dist/cjs",
-    "dist/esnext"
+    "dist/esnext",
+    "LICENSE"
   ],
   "scripts": {
     "build:esnext": "tsc",
     "build:cjs": "tsc --project tsconfig-cjs.json",
     "typecheck:consumer": "node scripts/typecheck-consumer.mjs",
     "build": "npm run build:esnext && npm run build:cjs && npm run typecheck:consumer",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "examples": "npm --prefix examples/gallery run dev",
     "beta": "npm run build && npm publish --tag beta"
   },
   "author": "Joshua Sideris",
   "license": "MIT",
   "devDependencies": {
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "vitest": "^3.2.7"
   },
   "keywords": [
     "webgpu",

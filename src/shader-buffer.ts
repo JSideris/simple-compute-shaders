@@ -200,9 +200,9 @@ function getFieldSize(type: string): number {
 
 export abstract class ShaderBuffer {
 
-	buffer: GPUBuffer;
+	buffer: GPUBuffer | null;
 	dataType: string;
-	baseType: "float" | "int" | "uint" | "mixed";
+	baseType: "float" | "int" | "uint" | "mixed" = "float";
 	sizeBytes: number;
 	sizeElements: number = 1;
 	props: BufferProps;
@@ -229,10 +229,10 @@ export abstract class ShaderBuffer {
 		if (props.dataType === "struct") {
 			this.structFields = props.fields;
 			this.baseType = this.determineStructBaseType(props.fields);
-			this.sizeElements = props["size"] || 1;
+			this.sizeElements = "size" in props && typeof props.size === "number" ? props.size : 1;
 			this.structName = props.structName;
 		} else {
-			this.sizeElements = props["size"] || 1;
+			this.sizeElements = "size" in props && typeof props.size === "number" ? props.size : 1;
 		}
 
 		this.sizeBytes = calculateBufferSize({
@@ -326,14 +326,20 @@ export abstract class ShaderBuffer {
 	}
 
 	private determineStructBaseType(fields: Array<{name: string, dataType: string, offset?: number}>): "float" | "int" | "uint" | "mixed" {
-		const types = new Set(fields.map(f => {
+		const types = new Set<"float" | "int" | "uint" | "unknown">(fields.map(f => {
 			if (f.dataType.includes('f32')) return 'float';
 			if (f.dataType.includes('u32')) return 'uint';
 			if (f.dataType.includes('i32')) return 'int';
 			return 'unknown';
 		}));
-		
-		return types.size === 1 ? Array.from(types)[0] as any : 'mixed';
+
+		if (types.size === 1) {
+			const only = Array.from(types)[0];
+			if (only === "float" || only === "int" || only === "uint") {
+				return only;
+			}
+		}
+		return 'mixed';
 	}
 
 	/**
@@ -343,6 +349,7 @@ export abstract class ShaderBuffer {
 	 */
 	write(value: Float32Array | Uint32Array | Int32Array, offset = 0) {
 		if (!this.props.canCopyDst) throw new Error("Buffer is not writable. Set `canCopyDst` to `true` in the buffer props.");
+		if (!this.buffer) throw new Error("Buffer has been disposed.");
 		const offsetBytes = offset * this.sizeBytes / this.sizeElements;
 		Shader.device.queue.writeBuffer(this.buffer, offsetBytes, value as BufferSource);
 	}
@@ -378,15 +385,25 @@ export abstract class ShaderBuffer {
 	/**
 	 * Asynchronously reads data from the buffer by copying it to a staging buffer with COPY_SRC usage.
 	 * @param {number} [offset=0] - The offset in elements from the start of the buffer where the data should be read from.
-	 * @param {number} [length=this.sizeElements] - The number of elements to be read from the buffer.
+	 * @param {number} [length] - The number of elements to read. Defaults to the number of elements remaining after `offset`.
 	 * @returns {Promise<Float32Array | Uint32Array | Int32Array>} - A promise that resolves to the copied data.
 	 */
-	async read(offset = 0, length: number = this.sizeElements): Promise<Float32Array | Uint32Array | Int32Array> {
+	async read(offset = 0, length?: number): Promise<Float32Array | Uint32Array | Int32Array> {
 		if (!this.props.canCopySrc) {
 			throw new Error("Buffer is not readable. Set `canCopySrc` to `true` in the buffer props.");
 		}
+		if (!this.buffer) {
+			throw new Error("Buffer has been disposed.");
+		}
 
-		const byteSize = length * this.sizeBytes / this.sizeElements;
+		const elementCount = length ?? Math.max(0, this.sizeElements - offset);
+		if (elementCount === 0) {
+			if (this.baseType === "uint") return new Uint32Array([]);
+			if (this.baseType === "int") return new Int32Array([]);
+			return new Float32Array([]);
+		}
+
+		const byteSize = elementCount * this.sizeBytes / this.sizeElements;
 		const offsetBytes = offset * this.sizeBytes / this.sizeElements;
 
 		// Create a staging buffer to copy data to
@@ -399,7 +416,7 @@ export abstract class ShaderBuffer {
 		const commandEncoder = Shader.device.createCommandEncoder();
 
 		// Copy from the source buffer to the staging buffer
-		commandEncoder.copyBufferToBuffer(this.buffer, offset, stagingBuffer, offsetBytes, byteSize);
+		commandEncoder.copyBufferToBuffer(this.buffer, offsetBytes, stagingBuffer, 0, byteSize);
 
 		// Submit the copy command to the GPU queue
 		const commandBuffer = commandEncoder.finish();
@@ -429,6 +446,8 @@ export abstract class ShaderBuffer {
 		}
 		else if (this.baseType === "int") {
 			data = new Int32Array(new Int32Array(arrayBuffer));
+		} else {
+			data = new Float32Array(new Float32Array(arrayBuffer));
 		}
 
 		// Unmap the buffer

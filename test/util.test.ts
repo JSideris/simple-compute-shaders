@@ -1,0 +1,45 @@
+import { describe, expect, it, vi, afterEach } from "vitest";
+import { getCurrentTime, isValidWebGpuVarName } from "../src/util";
+
+describe("isValidWebGpuVarName", () => {
+	it("accepts typical WGSL identifiers", () => {
+		expect(isValidWebGpuVarName("time")).toBe(true);
+		expect(isValidWebGpuVarName("execution_count")).toBe(true);
+		expect(isValidWebGpuVarName("_private")).toBe(true);
+		expect(isValidWebGpuVarName("canvasWidth2")).toBe(true);
+	});
+
+	it("rejects invalid identifiers", () => {
+		expect(isValidWebGpuVarName("")).toBe(false);
+		expect(isValidWebGpuVarName("2bad")).toBe(false);
+		expect(isValidWebGpuVarName("has-dash")).toBe(false);
+		expect(isValidWebGpuVarName("has space")).toBe(false);
+		expect(isValidWebGpuVarName("dot.name")).toBe(false);
+	});
+
+	it("rejects WGSL reserved keywords", () => {
+		expect(isValidWebGpuVarName("var")).toBe(false);
+		expect(isValidWebGpuVarName("fn")).toBe(false);
+		expect(isValidWebGpuVarName("uniform")).toBe(false);
+		expect(isValidWebGpuVarName("f32")).toBe(false);
+		expect(isValidWebGpuVarName("array")).toBe(false);
+	});
+});
+
+describe("getCurrentTime", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it("returns performance.now() / 1000 when performance is available", () => {
+		vi.stubGlobal("performance", { now: () => 2500 });
+		expect(getCurrentTime()).toBe(2.5);
+	});
+
+	it("falls back to Date.now() / 1000 when performance is missing", () => {
+		vi.stubGlobal("performance", undefined);
+		const spy = vi.spyOn(Date, "now").mockReturnValue(4000);
+		expect(getCurrentTime()).toBe(4);
+		spy.mockRestore();
+	});
+});
