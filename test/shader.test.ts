@@ -246,6 +246,27 @@ describe("Shader", () => {
 		expect(buffer.getWgslBindingType()).toBe("SameSize_scs_uniform");
 	});
 
+	it("emits a companion when explicit offsets diverge from natural WGSL layout", () => {
+		// Natural WGSL (no @offset): x@0, v@16, size 32.
+		// Host uniform with offset:16: x@16, v@32, size 48 — but comparing two
+		// offset-aware layouts both yield (16, 32) / size 48 and would skip the companion.
+		const buffer = new UniformBuffer({
+			dataType: "struct",
+			structName: "OffsetOnly",
+			fields: [
+				{ name: "x", dataType: "f32", offset: 16 },
+				{ name: "v", dataType: "vec4<f32>" },
+			],
+		});
+		expect(buffer.sizeBytes).toBe(48);
+		const prelude = buffer.getWgslPrelude();
+		expect(prelude).toContain("struct OffsetOnly_scs_uniform");
+		expect(prelude).toMatch(/@size\(16\)\s+_scs_pad\d*:\s*u32/);
+		expect(prelude).toMatch(/x:\s*f32/);
+		expect(prelude).toMatch(/v:\s*vec4<f32>/);
+		expect(buffer.getWgslBindingType()).toBe("OffsetOnly_scs_uniform");
+	});
+
 	it("emits fixed-count 16-byte-strided types for uniform arrays", () => {
 		const floats = new UniformBuffer({ dataType: "array<f32>", size: 3, canCopyDst: true });
 		expect(floats.sizeBytes).toBe(48);

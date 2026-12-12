@@ -280,18 +280,32 @@ function getFieldOffsets(fields: StructField[], uniform: boolean): number[] {
 	return offsets;
 }
 
+/** Strip host-only `offset` overrides so layout matches a natural WGSL struct declaration. */
+function withoutExplicitOffsets(fields: StructField[]): StructField[] {
+	return fields.map((field) => ({
+		...field,
+		offset: undefined,
+		fields: field.fields ? withoutExplicitOffsets(field.fields) : undefined,
+	}));
+}
+
 /**
  * True when the host uniform layout diverges from the natural WGSL struct layout
  * in size, member offsets, or nested companion requirements.
+ *
+ * Natural WGSL ignores user-supplied `field.offset` (there is no `@offset` in the
+ * user's struct); the host uniform layout applies those overrides.
  */
 function structNeedsUniformPadding(fields: StructField[]): boolean {
-	if (getStructSize(fields, true) !== getStructSize(fields, false)) {
+	const naturalFields = withoutExplicitOffsets(fields);
+
+	if (getStructSize(fields, true) !== getStructSize(naturalFields, false)) {
 		return true;
 	}
 
-	const storageOffsets = getFieldOffsets(fields, false);
-	const uniformOffsets = getFieldOffsets(fields, true);
-	if (storageOffsets.some((offset, index) => offset !== uniformOffsets[index])) {
+	const naturalOffsets = getFieldOffsets(naturalFields, false);
+	const hostUniformOffsets = getFieldOffsets(fields, true);
+	if (naturalOffsets.some((offset, index) => offset !== hostUniformOffsets[index])) {
 		return true;
 	}
 
