@@ -92,7 +92,7 @@ export function createMockDevice(): MockDevice {
 				_mapped: mapped,
 				getMappedRange: vi.fn((offset = 0, size?: number) => {
 					if (!buffer._mapped) throw new Error("Buffer is not mapped");
-					if (offset === 0 && size === undefined) {
+					if (offset === 0 && (size === undefined || size === buffer._mapped.byteLength)) {
 						return buffer._mapped;
 					}
 					const end = size === undefined ? buffer._mapped.byteLength : offset + size;
