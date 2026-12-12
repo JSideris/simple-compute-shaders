@@ -8,11 +8,16 @@ export type ComputeShaderProps = BaseShaderProps & {
 export default class ComputeShader extends Shader{
 
 	pipeline!: GPUComputePipeline;
-	props: ComputeShaderProps;
+	/** Initialized by `Shader` via a defensive clone; narrowed here for compute props. */
+	props!: ComputeShaderProps;
 
 	constructor(props: ComputeShaderProps){
 		super(props);
-		this.props = props;
+		// Keep the defensive clone from Shader; only narrow and copy workgroupCount.
+		this.props = {
+			...this.props,
+			workgroupCount: [...props.workgroupCount] as ComputeShaderProps["workgroupCount"],
+		};
 		this._shaderLabel = props.label ?? "ComputeShader";
 
 		this._appendBuiltinUniformLayout();

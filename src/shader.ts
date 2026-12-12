@@ -1,5 +1,5 @@
 import { UniformBuffer } from "./shader-buffer";
-import type { BaseShaderProps, BindingDef } from "./shader-types";
+import type { BaseShaderProps, BindingDef, BindingGroupDef } from "./shader-types";
 import {
 	advanceBuiltinTime,
 	assertShaderModulesCompiled,
@@ -10,7 +10,18 @@ import {
 	ShaderValidationError,
 	type PendingShaderModule,
 } from "./shader-helpers";
-import { isValidWebGpuVarName } from "./util";
+import { cloneRecordOfArrays, isValidWebGpuVarName } from "./util";
+
+/** Defensive clone so constructors can normalize without mutating caller props. */
+function cloneBaseShaderProps<T extends BaseShaderProps>(props: T): T {
+	return {
+		...props,
+		code: Array.isArray(props.code) ? [...props.code] : props.code,
+		bindingLayouts: (props.bindingLayouts ?? []).map(
+			(layout) => cloneRecordOfArrays(layout) as BindingGroupDef
+		),
+	};
+}
 
 var shaderInitialized = false;
 var initializationPromise: Promise<GPUDevice> | undefined;
@@ -102,7 +113,7 @@ export abstract class Shader {
 
 	constructor(props: BaseShaderProps) {
 
-		this.props = props;
+		this.props = cloneBaseShaderProps(props);
 
 		{ // Default props
 			if(this.props.useExecutionCountBuffer !== false) this.props.useExecutionCountBuffer = true;
