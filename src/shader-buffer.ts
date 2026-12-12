@@ -409,7 +409,7 @@ export abstract class ShaderBuffer {
 		const commandEncoder = Shader.device.createCommandEncoder();
 
 		// Copy from the source buffer to the staging buffer
-		commandEncoder.copyBufferToBuffer(this.buffer, offset, stagingBuffer, offsetBytes, byteSize);
+		commandEncoder.copyBufferToBuffer(this.buffer, offsetBytes, stagingBuffer, 0, byteSize);
 
 		// Submit the copy command to the GPU queue
 		const commandBuffer = commandEncoder.finish();

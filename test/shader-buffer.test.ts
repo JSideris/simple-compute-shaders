@@ -90,6 +90,16 @@ describe("ShaderBuffer", () => {
 		await expect(buffer.read()).rejects.toThrow(/not readable/);
 	});
 
+	it("reads a partial buffer from the requested element", async () => {
+		const buffer = new StorageBuffer({ dataType: "array<f32>", size: 3, canCopySrc: true });
+		const read = buffer.read(1, 1);
+		const staging = device._buffers[1];
+		const encoder = device.createCommandEncoder.mock.results[0].value;
+		expect(encoder.copyBufferToBuffer).toHaveBeenCalledWith(buffer.buffer, 4, staging, 0, 4);
+		new Float32Array(staging._mapped!)[0] = 2.5;
+		await expect(read).resolves.toEqual(new Float32Array([2.5]));
+	});
+
 	it("initializes mapped buffers from initialValue", () => {
 		const buffer = new UniformBuffer({
 			dataType: "f32",

@@ -25,6 +25,33 @@ describe("Shader", () => {
 		expect(navigator.gpu.requestAdapter).toHaveBeenCalledTimes(1);
 	});
 
+	it("shares initialization until the device is ready", async () => {
+		Shader.resetForTests();
+		let resolveDevice!: (device: GPUDevice) => void;
+		const requestDevice = vi.fn(() => new Promise<GPUDevice>((resolve) => { resolveDevice = resolve; }));
+		vi.mocked(navigator.gpu.requestAdapter).mockResolvedValue({ requestDevice } as unknown as GPUAdapter);
+
+		const first = Shader.initialize();
+		const second = Shader.initialize();
+		await vi.waitFor(() => expect(requestDevice).toHaveBeenCalledTimes(1));
+		expect(Shader.isInitialized).toBe(false);
+		expect(first).toBe(second);
+		resolveDevice(device as unknown as GPUDevice);
+		await expect(Promise.all([first, second])).resolves.toEqual([device, device]);
+		expect(Shader.isInitialized).toBe(true);
+	});
+
+	it("allows retrying after a device request fails", async () => {
+		Shader.resetForTests();
+		const requestDevice = vi.fn().mockRejectedValueOnce(new Error("request failed")).mockResolvedValue(device);
+		vi.mocked(navigator.gpu.requestAdapter).mockResolvedValue({ requestDevice } as unknown as GPUAdapter);
+
+		await expect(Shader.initialize()).rejects.toThrow("request failed");
+		expect(Shader.isInitialized).toBe(false);
+		await expect(Shader.initialize()).resolves.toBe(device);
+		expect(requestDevice).toHaveBeenCalledTimes(2);
+	});
+
 	it("throws when constructing a shader before initialize", () => {
 		Shader.resetForTests();
 		expect(

@@ -9,6 +9,7 @@ import {
 import { isValidWebGpuVarName } from "./util";
 
 var shaderInitialized = false;
+var initializationPromise: Promise<GPUDevice> | undefined;
 
 export abstract class Shader {
 	static device: GPUDevice;
@@ -28,39 +29,44 @@ export abstract class Shader {
 	/** @internal Resets static WebGPU state between unit tests. */
 	static resetForTests() {
 		shaderInitialized = false;
+		initializationPromise = undefined;
 		Shader.device = undefined as unknown as GPUDevice;
 		Shader.adapter = undefined as unknown as GPUAdapter;
 		Shader.presentationFormat = undefined as unknown as GPUTextureFormat;
 	}
 
-	static async initialize() {
-		if (Shader.isInitialized) return;
-		shaderInitialized = true;
+	static initialize() {
+		if (initializationPromise) return initializationPromise;
+		initializationPromise = Promise.resolve().then(async () => {
+			Shader.presentationFormat = navigator.gpu.getPreferredCanvasFormat();
+			const adapter = await navigator.gpu.requestAdapter();
 
-		
-		Shader.presentationFormat = navigator.gpu.getPreferredCanvasFormat();
-		const adapter = await navigator.gpu.requestAdapter();
+			if (!adapter) {
+				throw new Error("Failed to initialize WebGPU adapter. Ensure your system and browser support WebGPU.");
+			}
+			Shader.adapter = adapter;
 
-		if (!adapter) {
+			Shader.device = await Shader.adapter.requestDevice();
+
+			if (!Shader.device) {
+				throw new Error("Failed to acquire a WebGPU device.");
+			}
+
+			// Handle device loss
+			Shader.device.lost.then((info) => {
+				console.error(`WebGPU device was lost: ${info.message}`);
+				shaderInitialized = false; // Allow re-initialization
+				initializationPromise = undefined;
+			});
+
+			shaderInitialized = true;
+			return Shader.device;
+		}).catch((error) => {
 			shaderInitialized = false;
-			throw new Error("Failed to initialize WebGPU adapter. Ensure your system and browser support WebGPU.");
-		}
-		Shader.adapter = adapter;
-
-		Shader.device = await Shader.adapter.requestDevice();
-
-		if (!Shader.device) {
-			shaderInitialized = false;
-			throw new Error("Failed to acquire a WebGPU device.");
-		}
-
-		// Handle device loss
-		Shader.device.lost.then((info) => {
-			console.error(`WebGPU device was lost: ${info.message}`);
-			shaderInitialized = false; // Allow re-initialization
+			initializationPromise = undefined;
+			throw error;
 		});
-
-		return Shader.device;
+		return initializationPromise;
 	}
 
 	_bindGroupsByLayout: Record<string, GPUBindGroup>[] = [];
