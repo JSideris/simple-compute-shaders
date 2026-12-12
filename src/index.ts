@@ -6,6 +6,7 @@ export { default as RenderShader2d } from './render-shader-2d';
 export { default as ComputeShader } from './compute-shader';
 export { ShaderBuffer, StorageBuffer, UniformBuffer, IndirectBuffer } from './shader-buffer';
 export { ShaderTexture } from './shader-texture';
+export { ShaderSampler } from './shader-sampler';
 export type { BaseShaderProps, BindingDef, BindingGroupDef, BindingType } from './shader-types';
 export type { ComputeShaderProps } from './compute-shader';
 export type { RenderShader2dProps } from './render-shader-2d';
@@ -28,6 +29,7 @@ export type {
 	StorageTextureAccess,
 	GpuStorageTextureAccess,
 } from './shader-texture';
+export type { SamplerProps } from './shader-sampler';
 export {
 	ShaderCompilationError,
 	ShaderValidationError,

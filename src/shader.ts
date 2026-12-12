@@ -1,5 +1,6 @@
 import { UniformBuffer } from "./shader-buffer";
 import { ShaderTexture } from "./shader-texture";
+import { ShaderSampler } from "./shader-sampler";
 import type { BaseShaderProps, BindingDef, BindingGroupDef } from "./shader-types";
 import {
 	advanceBuiltinTime,
@@ -369,7 +370,7 @@ export abstract class Shader {
 					let layout = Shader.device.createBindGroupLayout({
 						label: `${this._shaderLabel}:bind-group-layout-${i}`,
 						entries: bg.map((b, bi) => {
-							if (b.binding instanceof ShaderTexture) {
+							if (b.binding instanceof ShaderTexture || b.binding instanceof ShaderSampler) {
 								return b.binding.getBindGroupLayoutEntry(bi, bindingVisibility);
 							}
 							if (isStorageTextureBindingType(b.type)) {
@@ -408,7 +409,7 @@ export abstract class Shader {
 							label: `${this._shaderLabel}:bind-group-${i}:${name}`,
 							layout: layouts[i],
 							entries: spec.map((s, bi) => {
-								if (s.binding instanceof ShaderTexture) {
+								if (s.binding instanceof ShaderTexture || s.binding instanceof ShaderSampler) {
 									return {
 										binding: bi,
 										resource: s.binding.getBindGroupResource(),
@@ -505,9 +506,12 @@ export abstract class Shader {
 								`Binding "${originalName}" uses type "${type}" but was not given a ShaderTexture.`
 							);
 						}
-						// Texture resources always use bare `var` (access lives in the WGSL type).
+						// Texture and sampler resources always use bare `var`
+						// (access / sampler kind lives in the WGSL type).
 						const declarationType =
-							binding instanceof ShaderTexture && !isStorageTextureBindingType(type) && type !== "var"
+							(binding instanceof ShaderTexture || binding instanceof ShaderSampler)
+							&& !isStorageTextureBindingType(type)
+							&& type !== "var"
 								? "var"
 								: type;
 						let newBinding = wgslVarDeclaration(declarationType, nameToUse, dataType)
@@ -531,7 +535,7 @@ export abstract class Shader {
 	/**
 	 * Releases shader-owned GPU resources (built-in buffers, bind-group/pipeline
 	 * references). Does not dispose caller-owned `ShaderBuffer`s /
-	 * `ShaderTexture`s passed in via binding layouts. Idempotent.
+	 * `ShaderTexture`s / `ShaderSampler`s passed in via binding layouts. Idempotent.
 	 */
 	dispose(): void {
 		if (this._disposed) return;
