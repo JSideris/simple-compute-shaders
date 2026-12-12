@@ -2,6 +2,7 @@ import { Shader } from "./shader";
 import { UniformBuffer } from "./shader-buffer";
 import { ShaderTexture } from "./shader-texture";
 import type { BaseShaderProps, BindingDef } from "./shader-types";
+import { releasePassRecording } from "./pass-recording";
 import { isValidWebGpuVarName } from "./util";
 
 const defaultVertexShader = /*WGSL*/`
@@ -134,8 +135,6 @@ export default class RenderShader2d extends Shader{
 	/** Current default offscreen target from props / {@link setTarget}. */
 	defaultTarget?: ShaderTexture;
 
-	private lastHeight: number = -1;
-	private lastWidth: number = -1;
 	private canvasContext?: GPUCanvasContext;
 	private _colorTargetFormat!: GPUTextureFormat;
 
@@ -365,9 +364,37 @@ export default class RenderShader2d extends Shader{
 		}
 	}
 
+	/**
+	 * Record a render pass into `commandEncoder` without finishing or submitting.
+	 * Built-in size / time / count uniforms are updated with encoder-ordered
+	 * copies so multiple encodes of this shader in one batch keep distinct values.
+	 */
+	encodePass(
+		commandEncoder: GPUCommandEncoder,
+		props?: RenderPassOptions
+	): void {
+		this._throwIfUnusable();
+		this._throwIfNotReadyForEncoding();
+		this._recordRenderPass(commandEncoder, props, "encoded");
+	}
+
 	pass(props?: RenderPassOptions) {
 		this._throwIfUnusable();
 
+		const commandEncoder = Shader.device.createCommandEncoder();
+		try {
+			this._recordRenderPass(commandEncoder, props, "immediate");
+			Shader.device.queue.submit([commandEncoder.finish()]);
+		} finally {
+			releasePassRecording(commandEncoder);
+		}
+	}
+
+	private _recordRenderPass(
+		commandEncoder: GPUCommandEncoder,
+		props: RenderPassOptions | undefined,
+		uniformMode: "immediate" | "encoded"
+	): void {
 		const target = props?.target ?? this.defaultTarget;
 		const useCanvas = !target;
 		if (useCanvas && !this.canvasContext) {
@@ -393,24 +420,29 @@ export default class RenderShader2d extends Shader{
 		}
 
 		{ // Update built-in buffers
-			if(this.widthBuffer && width !== this.lastWidth) {
-				this.widthBuffer.write(new Float32Array([width]));
-				this.lastWidth = width;
+			const writeSize = (buffer: UniformBuffer, data: Float32Array) => {
+				if (uniformMode === "encoded") {
+					buffer.writeEncoded(commandEncoder, data);
+				} else {
+					buffer.write(data);
+				}
+			};
+
+			if (this.widthBuffer) {
+				writeSize(this.widthBuffer, new Float32Array([width]));
 			}
-			if(this.heightBuffer && height !== this.lastHeight) {
-				this.heightBuffer.write(new Float32Array([height]));
-				this.lastHeight = height;
+			if (this.heightBuffer) {
+				writeSize(this.heightBuffer, new Float32Array([height]));
 			}
-			if(this.sizeVectorBuffer && (
-				width !== this.lastWidth
-				|| height !== this.lastHeight
-			)) {
-				this.sizeVectorBuffer.write(new Float32Array([width, height]));
-				this.lastWidth = width;
-				this.lastHeight = height;
+			if (this.sizeVectorBuffer) {
+				writeSize(this.sizeVectorBuffer, new Float32Array([width, height]));
 			}
 
-			this._updateBuiltinTimeAndCountBuffers();
+			if (uniformMode === "encoded") {
+				this._updateBuiltinTimeAndCountBuffersEncoded(commandEncoder);
+			} else {
+				this._updateBuiltinTimeAndCountBuffers();
+			}
 		}
 
 		const view = target
@@ -422,7 +454,7 @@ export default class RenderShader2d extends Shader{
 		const loadOp = props?.loadOp ?? "clear";
 		const storeOp = props?.storeOp ?? "store";
 
-		let renderPassDescriptor: GPURenderPassDescriptor = {
+		const renderPassDescriptor: GPURenderPassDescriptor = {
 			colorAttachments: [
 				{
 					view,
@@ -433,22 +465,15 @@ export default class RenderShader2d extends Shader{
 			],
 		};
 
-		let commandEncoder = Shader.device.createCommandEncoder();
-		let passEncoder = commandEncoder.beginRenderPass(renderPassDescriptor);
+		const passEncoder = commandEncoder.beginRenderPass(renderPassDescriptor);
 		passEncoder.setPipeline(this.pipeline as GPURenderPipeline);
-
 		passEncoder.setVertexBuffer(0, this.vertexBuffer);
-
 		this._applyBindGroups(
 			(index, group) => passEncoder.setBindGroup(index, group),
 			props?.bindGroups
 		);
-
 		passEncoder.draw(6);
 		passEncoder.end();
-
-		Shader.device.queue.submit([commandEncoder.finish()]);
-
 	}
 
 	private _assertCompatibleTargetFormat(target: ShaderTexture): void {

@@ -8,6 +8,10 @@ import {
 	ShaderTexture,
 	ShaderSampler,
 	PingPongTexturePair,
+	ShaderCommandBatch,
+	recordPasses,
+	submitPasses,
+	releasePassRecording,
 } from "simple-compute-shaders";
 import type {
 	BaseShaderProps,
@@ -16,6 +20,7 @@ import type {
 	BufferProps,
 	CompilationMessageLike,
 	ComputeShaderProps,
+	ComputePassOptions,
 	MappedShaderLine,
 	RenderShader2dProps,
 	RenderPassOptions,
@@ -35,6 +40,7 @@ type AssertFalse<T extends false> = T;
 // Compile-time proof these exports are real types, not `any`.
 type _BaseShaderPropsIsNotAny = AssertFalse<IsAny<BaseShaderProps>>;
 type _ComputeShaderPropsIsNotAny = AssertFalse<IsAny<ComputeShaderProps>>;
+type _ComputePassOptionsIsNotAny = AssertFalse<IsAny<ComputePassOptions>>;
 type _RenderShader2dPropsIsNotAny = AssertFalse<IsAny<RenderShader2dProps>>;
 type _RenderPassOptionsIsNotAny = AssertFalse<IsAny<RenderPassOptions>>;
 type _BufferPropsIsNotAny = AssertFalse<IsAny<BufferProps>>;
@@ -83,6 +89,10 @@ const renderPassOk: RenderPassOptions = {
 	mipLevel: 0,
 };
 
+const computePassOk: ComputePassOptions = {
+	bindGroups: { 0: "default" },
+};
+
 const bufferOk: BufferProps = {
 	dataType: "f32",
 };
@@ -126,6 +136,7 @@ void computeOk;
 void renderOk;
 void renderOffscreenOk;
 void renderPassOk;
+void computePassOk;
 void bufferOk;
 void textureOk;
 void samplerOk;
@@ -139,6 +150,10 @@ void ShaderValidationError;
 void ShaderTexture;
 void ShaderSampler;
 void PingPongTexturePair;
+void ShaderCommandBatch;
+void recordPasses;
+void submitPasses;
+void releasePassRecording;
 
 // Excess-property checks: if a type were `any`, these directives would be unused (TS2578).
 const baseBad: BaseShaderProps = {

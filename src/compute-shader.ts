@@ -1,9 +1,14 @@
 import { Shader } from "./shader";
 import type { BaseShaderProps } from "./shader-types";
+import { releasePassRecording } from "./pass-recording";
 
 export type ComputeShaderProps = BaseShaderProps & {
 	workgroupCount: [number, number, number] | [number, number];
 }
+
+export type ComputePassOptions = {
+	bindGroups?: Record<number, string>;
+};
 
 export default class ComputeShader extends Shader{
 
@@ -33,33 +38,62 @@ export default class ComputeShader extends Shader{
 		}
 	}
 
-	dispatch(props?: {
-		bindGroups?: Record<number, string>
-	}) {
+	/**
+	 * Record a compute pass into `commandEncoder` without finishing or submitting.
+	 * Prefer {@link dispatch} for a one-shot submit, or chain multiple
+	 * `encodePass` calls via `submitPasses` / {@link ShaderCommandBatch}.
+	 */
+	encodePass(
+		commandEncoder: GPUCommandEncoder,
+		props?: ComputePassOptions
+	): void {
+		this._throwIfUnusable();
+		this._throwIfNotReadyForEncoding();
+
+		if (this.props.workgroupCount.some(count => count === 0)) {
+			return;
+		}
+
+		this._updateBuiltinTimeAndCountBuffersEncoded(commandEncoder);
+
+		const passEncoder = commandEncoder.beginComputePass();
+		passEncoder.setPipeline(this.pipeline as GPUComputePipeline);
+		this._applyBindGroups(
+			(index, group) => passEncoder.setBindGroup(index, group),
+			props?.bindGroups
+		);
+		passEncoder.dispatchWorkgroups(
+			this.props.workgroupCount[0], this.props.workgroupCount[1], this.props.workgroupCount[2]
+		);
+		passEncoder.end();
+	}
+
+	dispatch(props?: ComputePassOptions) {
 		this._throwIfUnusable();
 
 		if (this.props.workgroupCount.some(count => count === 0)) {
 			return;
 		}
 
+		// One-shot path: immediate queue writes are fine (single pass per submit).
 		this._updateBuiltinTimeAndCountBuffers();
 
-		let commandEncoder = Shader.device.createCommandEncoder();
-		let passEncoder = commandEncoder.beginComputePass();
-
-		passEncoder.setPipeline(this.pipeline as GPUComputePipeline);
-
-		this._applyBindGroups(
-			(index, group) => passEncoder.setBindGroup(index, group),
-			props?.bindGroups
-		);
-
-		passEncoder.dispatchWorkgroups(
-			this.props.workgroupCount[0], this.props.workgroupCount[1], this.props.workgroupCount[2]
-		);
-		passEncoder.end();
-
-		Shader.device.queue.submit([commandEncoder.finish()]);
+		const commandEncoder = Shader.device.createCommandEncoder();
+		try {
+			const passEncoder = commandEncoder.beginComputePass();
+			passEncoder.setPipeline(this.pipeline as GPUComputePipeline);
+			this._applyBindGroups(
+				(index, group) => passEncoder.setBindGroup(index, group),
+				props?.bindGroups
+			);
+			passEncoder.dispatchWorkgroups(
+				this.props.workgroupCount[0], this.props.workgroupCount[1], this.props.workgroupCount[2]
+			);
+			passEncoder.end();
+			Shader.device.queue.submit([commandEncoder.finish()]);
+		} finally {
+			releasePassRecording(commandEncoder);
+		}
 	}
 
 	_configurePipeline(code: string, layouts: GPUBindGroupLayout[]): void {
