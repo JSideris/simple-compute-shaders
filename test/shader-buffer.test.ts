@@ -264,15 +264,49 @@ describe("ShaderBuffer", () => {
 			expect(Array.from(new Float32Array(written))).toEqual([1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0]);
 		});
 
+		it("deserializes padded array<vec3> and mat3x3 layouts on read", async () => {
+			const vecArray = new StorageBuffer({
+				dataType: "array<vec3<f32>>",
+				size: 2,
+				canCopySrc: true,
+			});
+			const vecPending = vecArray.read();
+			const vecStaging = device._buffers[1];
+			new Float32Array(vecStaging._mapped!).set([1, 2, 3, 0, 4, 5, 6, 0]);
+			await expect(vecPending).resolves.toEqual(new Float32Array([1, 2, 3, 4, 5, 6]));
+
+			const matrix = new StorageBuffer({
+				dataType: "mat3x3<f32>",
+				canCopySrc: true,
+			});
+			const matPending = matrix.read();
+			const matStaging = device._buffers[device._buffers.length - 1];
+			new Float32Array(matStaging._mapped!).set([1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0]);
+			await expect(matPending).resolves.toEqual(new Float32Array([1, 2, 3, 4, 5, 6, 7, 8, 9]));
+		});
+
 		it("uploads bool arrays as u32 values", () => {
 			let buffer: StorageBuffer;
 			const bytes = captureMappedBytes(() => { buffer = new StorageBuffer({
-				dataType: "array<bool>", size: 2, initialValue: [1, 0], canCopyDst: true,
+				dataType: "array<bool>", size: 2, initialValue: [1, 0], canCopyDst: true, canCopySrc: true,
 			}); });
 			expect(buffer!.baseType).toBe("uint");
 			expect(Array.from(new Uint32Array(bytes.buffer))).toEqual([1, 0]);
 			buffer!.write(new Float32Array([0, 1]));
 			expect(Array.from(new Uint32Array(device.queue.writeBuffer.mock.calls[0][2] as ArrayBuffer))).toEqual([0, 1]);
+		});
+
+		it("reads bool arrays back as u32 values", async () => {
+			const buffer = new StorageBuffer({
+				dataType: "array<bool>",
+				size: 2,
+				canCopySrc: true,
+			});
+			expect(buffer.baseType).toBe("uint");
+			const pending = buffer.read();
+			const staging = device._buffers[1];
+			new Uint32Array(staging._mapped!).set([1, 0]);
+			await expect(pending).resolves.toEqual(new Uint32Array([1, 0]));
 		});
 
 		it("allocates size * structStride for struct arrays", () => {

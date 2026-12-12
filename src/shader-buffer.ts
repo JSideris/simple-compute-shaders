@@ -292,23 +292,47 @@ export abstract class ShaderBuffer {
 		}
 	}
 
+	private getSerializedElementType(): string {
+		return this.dataType.match(/^array<(.+)>$/)?.[1] ?? this.dataType;
+	}
+
 	private needsSerialization(): boolean {
-		const type = this.dataType.match(/^array<(.+)>$/)?.[1] ?? this.dataType;
+		const type = this.getSerializedElementType();
 		return /\bbool\b/.test(type) || !!parseMatrixType(type) ||
 			(this.dataType.startsWith("array<") && getTypeStride(type) !== this.getFieldElementCount(type) * 4);
 	}
 
+	private getSerializedStride(type: string): number {
+		return this.dataType.startsWith("array<") ? getTypeStride(type) : getTypeSize(type);
+	}
+
 	private serializeValues(data: ArrayLike<number>): ArrayBuffer {
-		const type = this.dataType.match(/^array<(.+)>$/)?.[1] ?? this.dataType;
+		const type = this.getSerializedElementType();
 		const components = this.getFieldElementCount(type);
-		const stride = this.dataType.startsWith("array<") ? getTypeStride(type) : getTypeSize(type);
+		const stride = this.getSerializedStride(type);
 		const values = Array.from(data);
 		const buffer = new ArrayBuffer(Math.ceil(values.length / components) * stride);
 		const view = new DataView(buffer);
 		for (let i = 0; i < values.length; i += components) {
-			this.writeFieldToBuffer(view, i / components * stride, type, values.slice(i, i + components));
+			this.writeFieldToBuffer(view, (i / components) * stride, type, values.slice(i, i + components));
 		}
 		return buffer;
+	}
+
+	private deserializeValues(buffer: ArrayBuffer): Float32Array | Uint32Array | Int32Array {
+		const type = this.getSerializedElementType();
+		const stride = this.getSerializedStride(type);
+		const count = stride > 0 ? Math.floor(buffer.byteLength / stride) : 0;
+		const view = new DataView(buffer);
+		const result: number[] = [];
+
+		for (let i = 0; i < count; i++) {
+			result.push(...this.readFieldFromBuffer(view, i * stride, type));
+		}
+
+		if (this.baseType === "uint") return new Uint32Array(result);
+		if (this.baseType === "int") return new Int32Array(result);
+		return new Float32Array(result);
 	}
 
 	private getStructStride(): number {
@@ -575,9 +599,11 @@ export abstract class ShaderBuffer {
 		if (this.dataType === "struct") {
 			// For structs, return a flattened array representation
 			data = this.deserializeStructToArray(arrayBuffer, this.structFields!);
+		} else if (this.needsSerialization()) {
+			data = this.deserializeValues(arrayBuffer.slice(0));
 		} else if (this.baseType === "float") {
 			data = new Float32Array(new Float32Array(arrayBuffer));
-		} 
+		}
 		else if (this.baseType === "uint") {
 			data = new Uint32Array(new Uint32Array(arrayBuffer));
 		}
