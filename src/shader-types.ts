@@ -8,6 +8,9 @@ import type { ShaderSampler } from "./shader-sampler";
 import type { PingPongTexturePairProps } from "./ping-pong-texture-pair";
 import type { RenderPassOptions, RenderShader2dProps } from "./render-shader-2d";
 import type { ComputePassOptions, ComputeShaderProps } from "./compute-shader";
+import type { BlendPreset } from "./blend";
+
+export type { BlendPreset };
 
 export type BindingType =
 	| "storage"
@@ -37,6 +40,8 @@ export type {
 
 export type BindingGroupDef = Record<string, BindingDef[]>;
 
+export type ShaderDefineValue = number | boolean | string;
+
 export type BaseShaderProps = {
 	code: string|Array<string>;
 	/**
@@ -61,6 +66,19 @@ export type BaseShaderProps = {
 	 * @default true
 	 */
 	useTimeBuffer?: boolean;
+
+	/**
+	 * WGSL `const` overrides injected into the generated prelude (before
+	 * bindings). Keys must be valid WGSL identifiers. Numbers/booleans are
+	 * emitted literally; strings are treated as raw WGSL expressions.
+	 */
+	defines?: Record<string, ShaderDefineValue>;
+
+	/**
+	 * WebGPU pipeline-overridable constants forwarded to
+	 * `compute.constants` / `vertex.constants` / `fragment.constants`.
+	 */
+	constants?: Record<string, number>;
 
 	/**
 	 * @default []

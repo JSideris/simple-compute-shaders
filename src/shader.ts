@@ -13,8 +13,25 @@ import {
 	type PendingShaderModule,
 } from "./shader-helpers";
 import { cloneBindingLayouts, isValidWebGpuVarName } from "./util";
+import { buildDefinesPrelude } from "./shader-defines";
 
 export type ShaderBindingResource = ShaderBuffer | ShaderTexture | ShaderSampler;
+
+/**
+ * Options for {@link Shader.initialize}.
+ * - `adapterOptions` / `deviceDescriptor` configure the default request path.
+ * - `device` supplies a pre-created {@link GPUDevice} (e.g. from an engine).
+ *
+ * Calling `initialize()` again after success is a no-op that returns the
+ * existing device. Passing a *different* `device` while already initialized
+ * throws. Concurrent callers share one in-flight promise (first options win).
+ */
+export type InitializeOptions = {
+	adapterOptions?: GPURequestAdapterOptions;
+	deviceDescriptor?: GPUDeviceDescriptor;
+	/** Bring-your-own device; skips `requestAdapter` / `requestDevice`. */
+	device?: GPUDevice;
+};
 
 function isStorageTextureBindingType(type: BindingType): boolean {
 	return (
@@ -63,7 +80,19 @@ function cloneBaseShaderProps<T extends BaseShaderProps>(props: T): T {
 		...props,
 		code: Array.isArray(props.code) ? [...props.code] : props.code,
 		bindingLayouts: cloneBindingLayouts(props.bindingLayouts ?? []) as BindingGroupDef[],
+		defines: props.defines ? { ...props.defines } : props.defines,
+		constants: props.constants ? { ...props.constants } : props.constants,
 	};
+}
+
+function attachDeviceLostHandler(device: GPUDevice): void {
+	device.lost?.then((info) => {
+		console.error(`WebGPU device was lost: ${info.message}`);
+		// Ignore stale losses after a newer device has been acquired.
+		if (Shader.device !== device) return;
+		clearCachedGpuState();
+		notifyDeviceLost(info);
+	});
 }
 
 var shaderInitialized = false;
@@ -129,13 +158,40 @@ export abstract class Shader {
 	}
 
 	/** Alias for {@link Shader.initialize}. */
-	static getDevice(): Promise<GPUDevice> {
-		return Shader.initialize();
+	static getDevice(options?: InitializeOptions): Promise<GPUDevice> {
+		return Shader.initialize(options);
 	}
 
-	static initialize() {
+	static initialize(options?: InitializeOptions): Promise<GPUDevice> {
+		if (shaderInitialized && Shader.device) {
+			if (options?.device && options.device !== Shader.device) {
+				return Promise.reject(
+					new Error(
+						"Shader is already initialized with a different device. "
+						+ "Pass the same device, call with no device option, or wait for device loss / resetForTests before replacing it."
+					)
+				);
+			}
+			return Promise.resolve(Shader.device);
+		}
+
 		if (initializationPromise) return initializationPromise;
+
 		initializationPromise = Promise.resolve().then(async () => {
+			if (options?.device) {
+				if (typeof navigator !== "undefined" && navigator.gpu) {
+					Shader.presentationFormat = navigator.gpu.getPreferredCanvasFormat();
+				} else if (!Shader.presentationFormat) {
+					// Prefer canvas format when available; engines may set it later.
+					Shader.presentationFormat = "bgra8unorm" as GPUTextureFormat;
+				}
+
+				Shader.device = options.device;
+				attachDeviceLostHandler(Shader.device);
+				shaderInitialized = true;
+				return Shader.device;
+			}
+
 			if (typeof navigator === "undefined" || !navigator.gpu) {
 				throw new Error(
 					"WebGPU is unavailable in this environment. Use a browser with WebGPU support in a secure context (HTTPS or localhost)."
@@ -143,28 +199,20 @@ export abstract class Shader {
 			}
 
 			Shader.presentationFormat = navigator.gpu.getPreferredCanvasFormat();
-			const adapter = await navigator.gpu.requestAdapter();
+			const adapter = await navigator.gpu.requestAdapter(options?.adapterOptions);
 
 			if (!adapter) {
 				throw new Error("Failed to initialize WebGPU adapter. Ensure your system and browser support WebGPU.");
 			}
 			Shader.adapter = adapter;
 
-			Shader.device = await Shader.adapter.requestDevice();
+			Shader.device = await Shader.adapter.requestDevice(options?.deviceDescriptor);
 
 			if (!Shader.device) {
 				throw new Error("Failed to acquire a WebGPU device.");
 			}
 
-			// Handle device loss (optional: partial mocks may omit `lost`)
-			const device = Shader.device;
-			device.lost?.then((info) => {
-				console.error(`WebGPU device was lost: ${info.message}`);
-				// Ignore stale losses after a newer device has been acquired.
-				if (Shader.device !== device) return;
-				clearCachedGpuState();
-				notifyDeviceLost(info);
-			});
+			attachDeviceLostHandler(Shader.device);
 
 			shaderInitialized = true;
 			return Shader.device;
@@ -779,7 +827,8 @@ export abstract class Shader {
 	}
 
 	private _initialize(): string{
-		let extraCode = "";
+		// Defines first so prelude line offsets stay exact for compile errors.
+		let extraCode = buildDefinesPrelude(this.props.defines);
 
 		let codeStr = typeof this.props.code === "string" ? this.props.code : this.props.code.join("\n");
 	

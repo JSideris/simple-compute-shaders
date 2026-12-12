@@ -12,6 +12,11 @@ import {
 	recordPasses,
 	submitPasses,
 	releasePassRecording,
+	calcWorkgroups,
+	dispatchSize,
+	resolveBlendState,
+	measurePass,
+	createTimestampProfiler,
 } from "simple-compute-shaders";
 import type {
 	BaseShaderProps,
@@ -32,6 +37,10 @@ import type {
 	ShaderBindingResource,
 	WgslTexture,
 	WgslSampler,
+	BlendPreset,
+	InitializeOptions,
+	ShaderDefineValue,
+	MeasurePassResult,
 } from "simple-compute-shaders";
 
 type IsAny<T> = 0 extends 1 & T ? true : false;
@@ -56,25 +65,49 @@ type _WgslTextureIsNotAny = AssertFalse<IsAny<WgslTexture>>;
 type _WgslSamplerIsNotAny = AssertFalse<IsAny<WgslSampler>>;
 type _MappedShaderLineIsNotAny = AssertFalse<IsAny<MappedShaderLine>>;
 type _CompilationMessageLikeIsNotAny = AssertFalse<IsAny<CompilationMessageLike>>;
+type _BlendPresetIsNotAny = AssertFalse<IsAny<BlendPreset>>;
+type _InitializeOptionsIsNotAny = AssertFalse<IsAny<InitializeOptions>>;
+type _ShaderDefineValueIsNotAny = AssertFalse<IsAny<ShaderDefineValue>>;
+type _MeasurePassResultIsNotAny = AssertFalse<IsAny<MeasurePassResult>>;
 
 // Valid shapes — must type-check if public prop types are exported correctly.
 const baseOk: BaseShaderProps = {
 	code: "fn main() {}",
 	bindingLayouts: [],
 	label: "consumer-shader",
+	defines: { ITERATIONS: 4, FLAG: true, OFFSET: "vec3(0.0)" },
+	constants: { threshold: 0.5 },
 };
 
 const computeOk: ComputeShaderProps = {
 	code: "fn main() {}",
 	bindingLayouts: [],
 	workgroupCount: [1, 1, 1],
+	workgroupSize: [8, 8, 1],
+	entryPoint: "main",
 };
 
 const renderOk: RenderShader2dProps = {
 	code: "fn main() {}",
 	bindingLayouts: [],
 	canvas: null as unknown as HTMLCanvasElement,
+	blend: "alpha",
+	writeMask: 0xf as GPUColorWriteFlags,
+	vertexEntryPoint: "main",
+	fragmentEntryPoint: "main",
 };
+
+const initOk: InitializeOptions = {
+	adapterOptions: { powerPreference: "high-performance" },
+	deviceDescriptor: { label: "consumer-device" },
+};
+
+const blendPresetOk: BlendPreset = "additive";
+void resolveBlendState(blendPresetOk);
+void calcWorkgroups(64, 8);
+void dispatchSize([64, 64], [8, 8]);
+void measurePass;
+void createTimestampProfiler;
 
 const renderOffscreenOk: RenderShader2dProps = {
 	code: "fn main() {}",
@@ -134,6 +167,7 @@ const bindingOk: BindingDef = {
 void baseOk;
 void computeOk;
 void renderOk;
+void initOk;
 void renderOffscreenOk;
 void renderPassOk;
 void computePassOk;
