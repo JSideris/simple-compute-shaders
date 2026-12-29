@@ -115,7 +115,7 @@ simple-compute-shaders/
 │   │   ├── shell.css                # shared sidebar chrome
 │   │   └── docs-content.css         # markdown typography
 │   ├── utils/
-│   │   ├── markdown.ts              # MD → HTML (same contract as Gearbox2D)
+│   │   ├── markdown.ts              # MD → HTML renderer only; globs live in documentation.html / documentation.ts
 │   │   ├── webgpu-guard.ts          # feature detect + fallback UI
 │   │   └── copy-install.ts          # npm install clipboard helper
 │   ├── examples/
@@ -322,12 +322,16 @@ Match Gearbox 2D docs UX:
 - Mobile: sidebar collapses ≤768px
 - Rewrite relative `.md` links in content to `#slug`
 
-Loader contract (same as Gearbox2D):
+Loader contract (same as Gearbox2D). `import.meta.glob` paths are **relative to the importing file**, not the Vite `site/` root. Put the loader in `site/documentation.html` (or a sibling `site/documentation.ts` at the same depth). From that location, `../docs/` resolves to **repo-root** `docs/`:
 
 ```ts
+// MUST be imported from site/documentation.html or site/documentation.ts
+// (both live directly under site/). Vite root: 'site' does not rewrite these paths.
 const structureModules = import.meta.glob("../docs/structure.md", { query: "?raw", eager: true });
 const docModules = import.meta.glob("../docs/*.md", { query: "?raw", eager: true });
 ```
+
+`site/utils/markdown.ts` is the MD→HTML renderer only. It must **not** own these globs: from `site/utils/`, `"../docs/*.md"` resolves to `site/docs/*.md`, not repo `docs/*.md`. If a nested module must glob, use paths that still land on repo `docs/` (e.g. `"../../docs/*.md"` from `site/utils/`).
 
 Parse `structure.md`:
 
@@ -416,7 +420,7 @@ Also document:
 |---|---|
 | `Shader.getDevice(options?)` | Alias for `initialize` |
 | `Shader.isInitialized` | Boolean |
-| `Shader.device` / `Shader.adapter` / `Shader.presentationFormat` | Static cached WebGPU objects |
+| `Shader.device` / `Shader.adapter` / `Shader.presentationFormat` | Static cached WebGPU objects. **0.3.1:** default path assigns all three via `requestAdapter` / `requestDevice`. `initialize({ device })` sets `device` and `presentationFormat` only — it does **not** assign `Shader.adapter` (adapter is left unset). **0.3.2 / PR #19:** optional injected `adapter` may be stored with a BYO device; an injected adapter without `device` is used for `requestDevice`. Do not tell readers `Shader.adapter` is always defined after init. |
 | `Shader.onDeviceLost(listener)` | Returns unsubscribe; same channel as `options.onDeviceLost` (0.3.2) |
 | Instance `dispose()` / `destroy()` | Releases shader-owned GPU resources; does **not** dispose caller bindings; does **not** destroy shared device |
 | Static `Shader.dispose()` / `Shader.destroy()` **(0.3.2)** | Clears shared cache; destroys device **only** if library-owned; **never** destroys injected caller-owned devices; device-lost handling **never** calls `device.destroy()` |
@@ -426,10 +430,12 @@ Also document:
 
 - `ComputeShaderProps`: `code`, `bindingLayouts`, `workgroupCount` (**workgroups**, not pixels), `workgroupSize` (bare `N` → `[N,N,N]`; use `[64,1,1]` to match `@workgroup_size(64)`), `entryPoint`, `defines`, `constants`, builtin uniform toggles/names, `label`.
 - Methods: `dispatch`, `dispatchFor`, `encodePass`, `encodePassFor`, `calcWorkgroups`.
-- `ComputePassOptions.bindGroups` for named-group selection.
+- Binding types for buffers: `"storage"` (read-write), `"read-only-storage"`, `"uniform"`. Game of Life / RPS-9 gallery render shaders bind compute results as `read-only-storage`.
+- `ComputePassOptions.bindGroups` for named-group selection (Game of Life / RPS-9 dispatch `bindGroups: { 0: "group1" | "group2" }`).
+- Instance `setBinding(name, resource, { layoutIndex?, group? })` and `swapBindings(nameA, nameB, { layoutIndex?, group? })` rebuild bind groups in place without recreating the pipeline (README buffer/group swapping).
 - Helpers: `calcWorkgroups`, `dispatchSize`, `normalizeWorkgroupSize`.
 - Built-ins injected (do not declare): `execution_count`, `time`.
-- Named-group ping-pong buffer pattern (Game of Life).
+- Named-group ping-pong buffer pattern (Game of Life). Render pass uses `"read-only-storage"` for the current state buffer.
 
 #### `buffers.md`
 
@@ -439,7 +445,7 @@ Also document:
 - Offsets/lengths in **elements** (struct indices for AoS).
 - `write` sync; `read` async; `writeEncoded` for multi-pass encoder ordering.
 - Staging reuse is internal — do not document fake public staging APIs.
-- `bool` host mapping note (`u32` 0/1) if README documents it.
+- Document `bool` host mapping: WGSL `bool` is not host-shareable in uniform/storage buffers; the library maps `bool` to a 4-byte `u32` (0/1) for JS ↔ GPU transfers. Source of truth is `src/shader-buffer.ts` JSDoc (`BufferProps` / type mapping) and buffer tests — `readme.md` only lists `bool` as a `dataType` and does not describe the host mapping.
 
 #### `render-shaders-2d.md`
 
@@ -482,7 +488,7 @@ Also cover: `recordPasses` + `releasePassRecording`, `ShaderCommandBatch`, offsc
 
 #### `api-reference.md`
 
-Compact tables of every **public** export from `src/index.ts` (classes, functions, types). No private/`@internal` test helpers (`resetForTests`, `ownsDeviceForTests`, etc.).
+Compact tables of every **public** export from `src/index.ts` (classes, functions, types), including `Shader.setBinding` / `Shader.swapBindings` and `BindingType` values such as `"read-only-storage"`. No private/`@internal` test helpers (`resetForTests`, `ownsDeviceForTests`, etc.).
 
 #### `ai-agent-docs.md`
 
@@ -727,7 +733,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-site:
@@ -743,8 +749,23 @@ jobs:
       - run: npm run build
       - run: npm run site:build
       - run: touch dist/site/.nojekyll
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: dist/site
+
+  deploy-site:
+    needs: build-site
+    if: github.ref == 'refs/heads/master' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: dist/site
       - name: Deploy to GitHub Pages
-        if: github.ref == 'refs/heads/master' && github.event_name == 'push'
         uses: JamesIves/github-pages-deploy-action@v4
         with:
           folder: dist/site
@@ -753,9 +774,11 @@ jobs:
 
 Rules:
 
-- PRs **build** the site but **do not** deploy.
+- Workflow-level and PR/`build-site` permissions stay `contents: read` (current `.github/workflows/ci.yml` requests no write). Only the master-push `deploy-site` job gets `contents: write`.
+- PRs **build** the site but **do not** deploy and must not receive a write token.
 - Library unit tests remain required; site build failure fails CI once site lands.
 - Until the site is implemented, this workflow section stays inactive (spec only).
+- Alternative acceptable shape: a single job whose `permissions: contents: write` is **job-scoped** and whose deploy step is gated to master push — still never grant write at workflow level for `pull_request`.
 
 ### 13.3 `llms` generation
 
@@ -776,6 +799,8 @@ Before marking the site done, spot-check against `src/index.ts` + PR #19:
 - [ ] No demos call non-exported APIs.
 - [ ] `submitPasses` / `encodePass` snippets `await` `ready`.
 - [ ] Ping-pong uses `PingPongTexturePair` or named bind groups — not invented helpers.
+- [ ] Compute docs mention `setBinding`, `swapBindings`, and `"read-only-storage"` (gallery Game of Life / RPS-9).
+- [ ] Buffer docs document `bool` → host `u32` 0/1 from `src/shader-buffer.ts`, not from README.
 - [ ] Static vs instance `dispose` ownership rules correct for the documented version.
 - [ ] Limitations section states fullscreen-quad-only rendering and staging-based reads.
 
@@ -799,9 +824,9 @@ Operator’s implementation PR is **done** when all of the following hold:
 
 ### Documentation
 
-7. `docs/structure.md` drives the sidebar; all listed pages exist and render via hash routes.
-8. Initialization docs cover zero-arg init, BYO device, and PR #19 fields / static dispose with version callouts as needed.
-9. API Reference lists only public exports; samples compile against the library typings.
+7. `docs/structure.md` drives the sidebar; all listed pages exist and render via hash routes. Loader `import.meta.glob` paths resolve to repo `docs/*.md` from the importing module (put the loader in `site/documentation.html`).
+8. Initialization docs cover zero-arg init, BYO device, 0.3.1 `Shader.adapter` unset on BYO `device`, and PR #19 fields / static dispose with version callouts as needed.
+9. API Reference lists only public exports (`setBinding`, `swapBindings`, `read-only-storage`, `bool`→`u32` mapping); samples compile against the library typings.
 
 ### Showcase
 
@@ -818,7 +843,7 @@ Operator’s implementation PR is **done** when all of the following hold:
 14. Unique SEO/OG tags per page; social card present; favicons + manifest.
 15. `llms.txt` and generated `llms-full.txt` in build output; homepage `rel="llms"`.
 16. AA contrast; keyboard navigation; `aria-*` patterns in §12.
-17. CI builds site on PR; deploys to Pages only from `master`.
+17. CI builds site on PR with `contents: read`; deploys to Pages only from `master` with write scoped to the deploy job.
 18. Footer/metadata match MIT license, author, GitHub, npm.
 19. No SPA framework dependencies added for the site.
 20. Manual pass on Chrome (WebGPU) + one non-WebGPU path (fallback UI).
