@@ -100,6 +100,10 @@ const renderOk: RenderShader2dProps = {
 const initOk: InitializeOptions = {
 	adapterOptions: { powerPreference: "high-performance" },
 	deviceDescriptor: { label: "consumer-device" },
+	device: null as unknown as GPUDevice,
+	adapter: null as unknown as GPUAdapter,
+	presentationFormat: "bgra8unorm",
+	onDeviceLost: (_info) => {},
 };
 
 const blendPresetOk: BlendPreset = "additive";

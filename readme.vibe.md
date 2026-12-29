@@ -16,7 +16,8 @@ import {
   submitPasses,
 } from "simple-compute-shaders";
 
-await Shader.initialize(); // once; options: adapterOptions, deviceDescriptor, device
+await Shader.initialize(); // once; options: adapterOptions, deviceDescriptor, device, adapter, presentationFormat, onDeviceLost
+// Injected device is caller-owned — Shader.dispose()/destroy() will not destroy it
 // Shader.onDeviceLost((info) => { ... }) → unsubscribe fn
 // Shader.getDevice() aliases initialize()
 
@@ -50,7 +51,8 @@ const result = await buffer.read(); // async; offset/length in elements
 `Shader`, `ComputeShader`, `RenderShader2d`, `ShaderBuffer`, `StorageBuffer`, `UniformBuffer`, `IndirectBuffer`, `ShaderTexture`, `ShaderSampler`, `PingPongTexturePair`, `ShaderCommandBatch`, `recordPasses`, `submitPasses`, `releasePassRecording`, `calcWorkgroups`, `dispatchSize`, `normalizeWorkgroupSize`, `resolveBlendState`, `measurePass`, `createTimestampProfiler`, `ShaderCompilationError`, `ShaderValidationError`, `countPreludeLines`, `mapShaderLine`, `formatCompilationMessage`
 
 ## Shader
-- `initialize(options?)`, `getDevice(options?)`, `onDeviceLost(listener)`, `isInitialized`
+- `initialize(options?)` — `{ adapterOptions?, deviceDescriptor?, device?, adapter?, presentationFormat?, onDeviceLost? }`
+- `getDevice(options?)`, `onDeviceLost(listener)`, static `dispose()` / `destroy()` (destroys library-owned device only), `isInitialized`
 - Instance: `ready`, `setBinding(name, resource, opts?)`, `swapBindings(a, b, opts?)`, `dispose()` / `destroy()`, `executionCount`, `time`
 
 ## ComputeShader
@@ -147,4 +149,4 @@ Emits `//#!binding myBuffer _x0` — library remaps automatically.
 - **Ping-pong textures**: `PingPongTexturePair` + `swapAndBind`.
 - **Offscreen**: `RenderShader2d({ target })` or `pass({ target })`.
 - **Compute→render**: `submitPasses` / `encodePass` (await `ready` first).
-- **Cleanup**: `dispose()` on owned resources; shaders do not dispose caller bindings. Recreate after `onDeviceLost`.
+- **Cleanup**: `dispose()` on owned resources; `Shader.dispose()` clears shared device (never destroys injected devices). Shaders do not dispose caller bindings. Recreate after `onDeviceLost`.

@@ -82,15 +82,24 @@ await Shader.initialize({
   adapterOptions: { powerPreference: "high-performance" },
   deviceDescriptor: { requiredFeatures: ["timestamp-query"] },
 });
-// or bring your own device
-await Shader.initialize({ device: existingDevice });
+// or bring your own device / adapter / presentation format
+await Shader.initialize({
+  device: existingDevice,
+  adapter: existingAdapter,
+  presentationFormat: navigator.gpu.getPreferredCanvasFormat(),
+  onDeviceLost: (info) => console.error("device lost", info.message),
+});
 
 const unsub = Shader.onDeviceLost((info) => {
   console.error("device lost", info.message);
 });
+
+// Tear down the shared device cache. Library-owned devices are destroyed;
+// caller-owned injected devices are not.
+Shader.dispose();
 ```
 
-`Shader.getDevice()` is an alias for `initialize()`. Calling `initialize()` again after success returns the same device (passing a different `device` throws).
+`Shader.getDevice()` is an alias for `initialize()`. Calling `initialize()` again after success returns the same device (passing a different `device` throws). An injected `device` is caller-owned: `Shader.dispose()` / `Shader.destroy()` and device-lost handling never call `device.destroy()` on it.
 
 ## ShaderBuffer
 
@@ -474,7 +483,8 @@ wgsl-plus emits mapping comments that this library understands:
 
 - Call `dispose()` (alias `destroy()`) on shaders and on buffers/textures/samplers you own.
 - Shaders do **not** dispose caller-owned resources passed in `bindingLayouts`.
-- After device loss, recreate resources following `Shader.onDeviceLost` and a fresh `Shader.initialize()`.
+- `Shader.dispose()` / `Shader.destroy()` clear the shared device/adapter cache. They destroy the device only when this library created it; injected (caller-owned) devices are never destroyed.
+- After device loss, recreate resources following `Shader.onDeviceLost` / `initialize({ onDeviceLost })` and a fresh `Shader.initialize()`.
 
 # How to Contribute
 

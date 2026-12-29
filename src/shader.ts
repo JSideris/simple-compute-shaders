@@ -17,10 +17,17 @@ import { buildDefinesPrelude } from "./shader-defines";
 
 export type ShaderBindingResource = ShaderBuffer | ShaderTexture | ShaderSampler;
 
+export type DeviceLostListener = (info: GPUDeviceLostInfo) => void;
+
 /**
  * Options for {@link Shader.initialize}.
  * - `adapterOptions` / `deviceDescriptor` configure the default request path.
- * - `device` supplies a pre-created {@link GPUDevice} (e.g. from an engine).
+ * - `device` / `adapter` / `presentationFormat` inject engine-owned WebGPU
+ *   objects (bring-your-own device). An injected `device` is caller-owned and
+ *   is never destroyed by {@link Shader.dispose} / {@link Shader.destroy} or
+ *   device-lost handling.
+ * - `onDeviceLost` is invoked from `device.lost` for the active device
+ *   (same channel as {@link Shader.onDeviceLost}).
  *
  * Calling `initialize()` again after success is a no-op that returns the
  * existing device. Passing a *different* `device` while already initialized
@@ -29,8 +36,24 @@ export type ShaderBindingResource = ShaderBuffer | ShaderTexture | ShaderSampler
 export type InitializeOptions = {
 	adapterOptions?: GPURequestAdapterOptions;
 	deviceDescriptor?: GPUDeviceDescriptor;
-	/** Bring-your-own device; skips `requestAdapter` / `requestDevice`. */
+	/**
+	 * Bring-your-own {@link GPUDevice}; skips `requestAdapter` / `requestDevice`.
+	 * The caller retains ownership — {@link Shader.dispose} will not destroy it.
+	 */
 	device?: GPUDevice;
+	/**
+	 * Optional {@link GPUAdapter}. Used with an injected `device`, or instead of
+	 * `navigator.gpu.requestAdapter` when `device` is omitted (then
+	 * `adapter.requestDevice` runs and the resulting device is library-owned).
+	 */
+	adapter?: GPUAdapter;
+	/** Override canvas presentation format (otherwise preferred / `bgra8unorm`). */
+	presentationFormat?: GPUTextureFormat;
+	/**
+	 * Called when the active device is lost (`device.lost`). Equivalent to
+	 * registering via {@link Shader.onDeviceLost}; both may be used together.
+	 */
+	onDeviceLost?: DeviceLostListener;
 };
 
 function isStorageTextureBindingType(type: BindingType): boolean {
@@ -88,8 +111,10 @@ function cloneBaseShaderProps<T extends BaseShaderProps>(props: T): T {
 function attachDeviceLostHandler(device: GPUDevice): void {
 	device.lost?.then((info) => {
 		console.error(`WebGPU device was lost: ${info.message}`);
-		// Ignore stale losses after a newer device has been acquired.
+		// Ignore stale losses after a newer device has been acquired / disposed.
 		if (Shader.device !== device) return;
+		// Never call device.destroy() here — the device is already lost, and
+		// caller-owned devices must remain under the caller's control.
 		clearCachedGpuState();
 		notifyDeviceLost(info);
 	});
@@ -97,16 +122,28 @@ function attachDeviceLostHandler(device: GPUDevice): void {
 
 var shaderInitialized = false;
 var initializationPromise: Promise<GPUDevice> | undefined;
+/** True when this library created the current device via `requestDevice`. */
+var ownsDevice = false;
 
-export type DeviceLostListener = (info: GPUDeviceLostInfo) => void;
 const deviceLostListeners = new Set<DeviceLostListener>();
 
 function clearCachedGpuState(): void {
 	shaderInitialized = false;
 	initializationPromise = undefined;
+	ownsDevice = false;
 	Shader.device = undefined as unknown as GPUDevice;
 	Shader.adapter = undefined as unknown as GPUAdapter;
 	Shader.presentationFormat = undefined as unknown as GPUTextureFormat;
+}
+
+function resolvePresentationFormat(options?: InitializeOptions): GPUTextureFormat {
+	if (options?.presentationFormat) {
+		return options.presentationFormat;
+	}
+	if (typeof navigator !== "undefined" && navigator.gpu) {
+		return navigator.gpu.getPreferredCanvasFormat();
+	}
+	return "bgra8unorm" as GPUTextureFormat;
 }
 
 function notifyDeviceLost(info: GPUDeviceLostInfo): void {
@@ -145,6 +182,11 @@ export abstract class Shader {
 		return deviceLostListeners.size;
 	}
 
+	/** @internal Whether the current device was created by this library. */
+	static ownsDeviceForTests(): boolean {
+		return ownsDevice;
+	}
+
 	/**
 	 * Subscribe to WebGPU device-loss notifications. Returns an unsubscribe function.
 	 * Listeners are invoked only for the device that was current when it was lost
@@ -165,16 +207,21 @@ export abstract class Shader {
 	/**
 	 * Acquire (or reuse) the shared {@link GPUDevice}. Call once before creating
 	 * shaders, buffers, textures, or samplers.
-	 * @param options Adapter/device request options, or a bring-your-own `device`.
+	 * @param options Adapter/device request options, or bring-your-own
+	 * `device` / `adapter` / `presentationFormat` / `onDeviceLost`.
 	 * @returns The active {@link GPUDevice}.
 	 */
 	static initialize(options?: InitializeOptions): Promise<GPUDevice> {
+		if (options?.onDeviceLost) {
+			deviceLostListeners.add(options.onDeviceLost);
+		}
+
 		if (shaderInitialized && Shader.device) {
 			if (options?.device && options.device !== Shader.device) {
 				return Promise.reject(
 					new Error(
 						"Shader is already initialized with a different device. "
-						+ "Pass the same device, call with no device option, or wait for device loss / resetForTests before replacing it."
+						+ "Pass the same device, call with no device option, or wait for device loss / Shader.dispose() before replacing it."
 					)
 				);
 			}
@@ -184,15 +231,28 @@ export abstract class Shader {
 		if (initializationPromise) return initializationPromise;
 
 		initializationPromise = Promise.resolve().then(async () => {
-			if (options?.device) {
-				if (typeof navigator !== "undefined" && navigator.gpu) {
-					Shader.presentationFormat = navigator.gpu.getPreferredCanvasFormat();
-				} else if (!Shader.presentationFormat) {
-					// Prefer canvas format when available; engines may set it later.
-					Shader.presentationFormat = "bgra8unorm" as GPUTextureFormat;
-				}
+			const presentationFormat = resolvePresentationFormat(options);
 
+			if (options?.device) {
+				Shader.presentationFormat = presentationFormat;
+				if (options.adapter) {
+					Shader.adapter = options.adapter;
+				}
 				Shader.device = options.device;
+				ownsDevice = false;
+				attachDeviceLostHandler(Shader.device);
+				shaderInitialized = true;
+				return Shader.device;
+			}
+
+			if (options?.adapter) {
+				Shader.presentationFormat = presentationFormat;
+				Shader.adapter = options.adapter;
+				Shader.device = await Shader.adapter.requestDevice(options?.deviceDescriptor);
+				if (!Shader.device) {
+					throw new Error("Failed to acquire a WebGPU device.");
+				}
+				ownsDevice = true;
 				attachDeviceLostHandler(Shader.device);
 				shaderInitialized = true;
 				return Shader.device;
@@ -204,7 +264,7 @@ export abstract class Shader {
 				);
 			}
 
-			Shader.presentationFormat = navigator.gpu.getPreferredCanvasFormat();
+			Shader.presentationFormat = presentationFormat;
 			const adapter = await navigator.gpu.requestAdapter(options?.adapterOptions);
 
 			if (!adapter) {
@@ -218,6 +278,7 @@ export abstract class Shader {
 				throw new Error("Failed to acquire a WebGPU device.");
 			}
 
+			ownsDevice = true;
 			attachDeviceLostHandler(Shader.device);
 
 			shaderInitialized = true;
@@ -225,9 +286,41 @@ export abstract class Shader {
 		}).catch((error) => {
 			shaderInitialized = false;
 			initializationPromise = undefined;
+			ownsDevice = false;
 			throw error;
 		});
 		return initializationPromise;
+	}
+
+	/**
+	 * Tear down the shared WebGPU device/adapter cache.
+	 * Destroys the device only when it is library-owned (created via
+	 * `requestDevice`). Caller-owned injected devices are never destroyed.
+	 * Idempotent. Does not clear {@link Shader.onDeviceLost} listeners.
+	 */
+	static dispose(): void {
+		initializationPromise = undefined;
+		if (!shaderInitialized && !Shader.device) {
+			ownsDevice = false;
+			return;
+		}
+
+		const device = Shader.device;
+		const shouldDestroy = ownsDevice;
+		clearCachedGpuState();
+
+		if (shouldDestroy && device && typeof device.destroy === "function") {
+			try {
+				device.destroy();
+			} catch (error) {
+				console.error("Shader.dispose failed to destroy device:", error);
+			}
+		}
+	}
+
+	/** Alias for {@link Shader.dispose}. */
+	static destroy(): void {
+		Shader.dispose();
 	}
 
 	_bindGroupsByLayout: Record<string, GPUBindGroup>[] = [];
@@ -932,7 +1025,8 @@ export abstract class Shader {
 	/**
 	 * Releases shader-owned GPU resources (built-in buffers, bind-group/pipeline
 	 * references). Does not dispose caller-owned `ShaderBuffer`s /
-	 * `ShaderTexture`s / `ShaderSampler`s passed in via binding layouts. Idempotent.
+	 * `ShaderTexture`s / `ShaderSampler`s passed in via binding layouts, and
+	 * does not destroy the shared {@link Shader.device}. Idempotent.
 	 */
 	dispose(): void {
 		if (this._disposed) return;
@@ -950,7 +1044,7 @@ export abstract class Shader {
 		this._pendingModules = [];
 	}
 
-	/** Alias for {@link Shader.dispose}. */
+	/** Alias for instance {@link dispose}. */
 	destroy(): void {
 		this.dispose();
 	}
