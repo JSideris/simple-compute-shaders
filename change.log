@@ -1,3 +1,11 @@
+2026-12-29 v0.3.2
+- Shader.initialize accepts injected `{ device, adapter, presentationFormat, onDeviceLost }` while keeping no-arg backward compatibility.
+- Tracks library-owned vs caller-owned GPUDevice; Shader.dispose/destroy never destroy an injected device; device-lost handling never calls device.destroy().
+- Shader.dispose cancels in-flight initialize, notifies device-lost listeners, and replaces (rather than accumulates) the initialize `onDeviceLost` callback.
+
+v0.3.1
+- Version bump for the 0.3.x API line published before PER-1653. No changelog notes were recorded with that version.
+
 2025-10-02 v0.3.0
 - Wrapped pass and dispatch args in an optional props object for future expansion.
 - Added vastly more types in the ShaderBuffer class including matrix variants, atomic types, and more.
