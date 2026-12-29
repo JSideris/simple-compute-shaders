@@ -124,6 +124,10 @@ var shaderInitialized = false;
 var initializationPromise: Promise<GPUDevice> | undefined;
 /** True when this library created the current device via `requestDevice`. */
 var ownsDevice = false;
+/** Bumped by dispose so an in-flight initialize cannot publish afterward. */
+var initializationGeneration = 0;
+/** Last `initialize({ onDeviceLost })` callback; replaced, not accumulated. */
+var optionsDeviceLostListener: DeviceLostListener | undefined;
 
 const deviceLostListeners = new Set<DeviceLostListener>();
 
@@ -134,6 +138,39 @@ function clearCachedGpuState(): void {
 	Shader.device = undefined as unknown as GPUDevice;
 	Shader.adapter = undefined as unknown as GPUAdapter;
 	Shader.presentationFormat = undefined as unknown as GPUTextureFormat;
+}
+
+function setOptionsDeviceLostListener(listener?: DeviceLostListener): void {
+	if (optionsDeviceLostListener) {
+		deviceLostListeners.delete(optionsDeviceLostListener);
+		optionsDeviceLostListener = undefined;
+	}
+	if (listener) {
+		optionsDeviceLostListener = listener;
+		deviceLostListeners.add(listener);
+	}
+}
+
+class InitializeCancelledError extends Error {
+	constructor() {
+		super("Shader initialization was cancelled by Shader.dispose().");
+		this.name = "InitializeCancelledError";
+	}
+}
+
+function throwIfInitializeCancelled(generation: number): void {
+	if (generation !== initializationGeneration) {
+		throw new InitializeCancelledError();
+	}
+}
+
+function destroyOwnedDeviceQuietly(device: GPUDevice | undefined): void {
+	if (!device || typeof device.destroy !== "function") return;
+	try {
+		device.destroy();
+	} catch (error) {
+		console.error("Shader.dispose failed to destroy device:", error);
+	}
 }
 
 function resolvePresentationFormat(options?: InitializeOptions): GPUTextureFormat {
@@ -173,7 +210,9 @@ export abstract class Shader {
 
 	/** @internal Resets static WebGPU state between unit tests. */
 	static resetForTests() {
+		initializationGeneration += 1;
 		clearCachedGpuState();
+		setOptionsDeviceLostListener(undefined);
 		deviceLostListeners.clear();
 	}
 
@@ -212,10 +251,6 @@ export abstract class Shader {
 	 * @returns The active {@link GPUDevice}.
 	 */
 	static initialize(options?: InitializeOptions): Promise<GPUDevice> {
-		if (options?.onDeviceLost) {
-			deviceLostListeners.add(options.onDeviceLost);
-		}
-
 		if (shaderInitialized && Shader.device) {
 			if (options?.device && options.device !== Shader.device) {
 				return Promise.reject(
@@ -225,15 +260,25 @@ export abstract class Shader {
 					)
 				);
 			}
+			if (options?.onDeviceLost) {
+				setOptionsDeviceLostListener(options.onDeviceLost);
+			}
 			return Promise.resolve(Shader.device);
 		}
 
 		if (initializationPromise) return initializationPromise;
 
+		if (options?.onDeviceLost) {
+			setOptionsDeviceLostListener(options.onDeviceLost);
+		}
+
+		const generation = initializationGeneration;
 		initializationPromise = Promise.resolve().then(async () => {
 			const presentationFormat = resolvePresentationFormat(options);
+			throwIfInitializeCancelled(generation);
 
 			if (options?.device) {
+				throwIfInitializeCancelled(generation);
 				Shader.presentationFormat = presentationFormat;
 				if (options.adapter) {
 					Shader.adapter = options.adapter;
@@ -246,12 +291,18 @@ export abstract class Shader {
 			}
 
 			if (options?.adapter) {
-				Shader.presentationFormat = presentationFormat;
-				Shader.adapter = options.adapter;
-				Shader.device = await Shader.adapter.requestDevice(options?.deviceDescriptor);
-				if (!Shader.device) {
+				const adapter = options.adapter;
+				const device = await adapter.requestDevice(options?.deviceDescriptor);
+				if (generation !== initializationGeneration) {
+					destroyOwnedDeviceQuietly(device);
+					throw new InitializeCancelledError();
+				}
+				if (!device) {
 					throw new Error("Failed to acquire a WebGPU device.");
 				}
+				Shader.presentationFormat = presentationFormat;
+				Shader.adapter = adapter;
+				Shader.device = device;
 				ownsDevice = true;
 				attachDeviceLostHandler(Shader.device);
 				shaderInitialized = true;
@@ -264,29 +315,39 @@ export abstract class Shader {
 				);
 			}
 
-			Shader.presentationFormat = presentationFormat;
 			const adapter = await navigator.gpu.requestAdapter(options?.adapterOptions);
+			throwIfInitializeCancelled(generation);
 
 			if (!adapter) {
 				throw new Error("Failed to initialize WebGPU adapter. Ensure your system and browser support WebGPU.");
 			}
-			Shader.adapter = adapter;
 
-			Shader.device = await Shader.adapter.requestDevice(options?.deviceDescriptor);
-
-			if (!Shader.device) {
+			const device = await adapter.requestDevice(options?.deviceDescriptor);
+			if (generation !== initializationGeneration) {
+				destroyOwnedDeviceQuietly(device);
+				throw new InitializeCancelledError();
+			}
+			if (!device) {
 				throw new Error("Failed to acquire a WebGPU device.");
 			}
 
+			Shader.presentationFormat = presentationFormat;
+			Shader.adapter = adapter;
+			Shader.device = device;
 			ownsDevice = true;
 			attachDeviceLostHandler(Shader.device);
 
 			shaderInitialized = true;
 			return Shader.device;
 		}).catch((error) => {
-			shaderInitialized = false;
-			initializationPromise = undefined;
-			ownsDevice = false;
+			if (generation === initializationGeneration) {
+				shaderInitialized = false;
+				initializationPromise = undefined;
+				ownsDevice = false;
+				if (error instanceof InitializeCancelledError) {
+					setOptionsDeviceLostListener(undefined);
+				}
+			}
 			throw error;
 		});
 		return initializationPromise;
@@ -296,25 +357,32 @@ export abstract class Shader {
 	 * Tear down the shared WebGPU device/adapter cache.
 	 * Destroys the device only when it is library-owned (created via
 	 * `requestDevice`). Caller-owned injected devices are never destroyed.
-	 * Idempotent. Does not clear {@link Shader.onDeviceLost} listeners.
+	 * Notifies {@link Shader.onDeviceLost} listeners so live buffers/textures
+	 * release GPU resources, then clears the `initialize({ onDeviceLost })`
+	 * callback. Idempotent. Does not clear subscription listeners registered
+	 * via {@link Shader.onDeviceLost}.
 	 */
 	static dispose(): void {
+		initializationGeneration += 1;
 		initializationPromise = undefined;
+
 		if (!shaderInitialized && !Shader.device) {
 			ownsDevice = false;
+			setOptionsDeviceLostListener(undefined);
 			return;
 		}
 
 		const device = Shader.device;
 		const shouldDestroy = ownsDevice;
 		clearCachedGpuState();
+		notifyDeviceLost({
+			reason: "destroyed",
+			message: "Shader.dispose() released the WebGPU device.",
+		} as GPUDeviceLostInfo);
+		setOptionsDeviceLostListener(undefined);
 
-		if (shouldDestroy && device && typeof device.destroy === "function") {
-			try {
-				device.destroy();
-			} catch (error) {
-				console.error("Shader.dispose failed to destroy device:", error);
-			}
+		if (shouldDestroy) {
+			destroyOwnedDeviceQuietly(device);
 		}
 	}
 

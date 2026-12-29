@@ -450,4 +450,239 @@ describe("PER-1653: Shader.initialize({ device, adapter, presentationFormat, onD
 		expect(() => Shader.destroy()).not.toThrow();
 		expect(Shader.isInitialized).toBe(false);
 	});
+
+	it("destroys a library-owned device created from an injected adapter on Shader.dispose()", async () => {
+		const device = withDestroy(createMockDevice());
+		const adapter = {
+			requestDevice: vi.fn(async () => device),
+		};
+		installNavigatorGpu({
+			getPreferredCanvasFormat: vi.fn(() => "bgra8unorm"),
+			requestAdapter: vi.fn(),
+		});
+
+		await Shader.initialize({ adapter: adapter as unknown as GPUAdapter });
+		expect(Shader.ownsDeviceForTests()).toBe(true);
+
+		Shader.dispose();
+		expect(device.destroy).toHaveBeenCalledOnce();
+		expect(Shader.isInitialized).toBe(false);
+		expect(Shader.ownsDeviceForTests()).toBe(false);
+	});
+
+	it("cancels an in-flight initialize when Shader.dispose() runs before the device is published", async () => {
+		let resolveDevice!: (d: GPUDevice) => void;
+		const requestDevice = vi.fn(
+			() => new Promise<GPUDevice>((resolve) => { resolveDevice = resolve; })
+		);
+		const device = withDestroy(createMockDevice());
+		installNavigatorGpu({
+			getPreferredCanvasFormat: vi.fn(() => "bgra8unorm"),
+			requestAdapter: vi.fn(async () => ({ requestDevice })),
+		});
+
+		const pending = Shader.initialize();
+		await vi.waitFor(() => expect(requestDevice).toHaveBeenCalledTimes(1));
+
+		Shader.dispose();
+		resolveDevice(device as unknown as GPUDevice);
+
+		await expect(pending).rejects.toThrow(/dispose|cancel/i);
+		expect(Shader.isInitialized).toBe(false);
+		expect(Shader.device).toBeFalsy();
+		expect(device.destroy).toHaveBeenCalledOnce();
+	});
+
+	it("does not leak a library-owned device when dispose is followed by a new initialize", async () => {
+		let resolveFirst!: (d: GPUDevice) => void;
+		const firstDevice = withDestroy(createMockDevice());
+		const secondDevice = withDestroy(createMockDevice());
+		const requestDevice = vi
+			.fn()
+			.mockImplementationOnce(
+				() => new Promise<GPUDevice>((resolve) => { resolveFirst = resolve; })
+			)
+			.mockResolvedValueOnce(secondDevice);
+		installNavigatorGpu({
+			getPreferredCanvasFormat: vi.fn(() => "bgra8unorm"),
+			requestAdapter: vi.fn(async () => ({ requestDevice })),
+		});
+
+		const firstInit = Shader.initialize();
+		await vi.waitFor(() => expect(requestDevice).toHaveBeenCalledTimes(1));
+
+		Shader.dispose();
+		const secondInit = Shader.initialize();
+		resolveFirst(firstDevice as unknown as GPUDevice);
+
+		await expect(firstInit).rejects.toThrow(/dispose|cancel/i);
+		await expect(secondInit).resolves.toBe(secondDevice);
+		expect(Shader.device).toBe(secondDevice);
+		expect(Shader.isInitialized).toBe(true);
+		expect(firstDevice.destroy).toHaveBeenCalledOnce();
+		expect(secondDevice.destroy).not.toHaveBeenCalled();
+	});
+
+	it("does not register options.onDeviceLost when a conflicting device is rejected", async () => {
+		let resolveLost!: (info: GPUDeviceLostInfo) => void;
+		const lost = new Promise<GPUDeviceLostInfo>((resolve) => {
+			resolveLost = resolve;
+		});
+		const first = { ...withDestroy(createMockDevice()), lost } as unknown as MockDevice;
+		const other = withDestroy(createMockDevice());
+		const rejectedListener = vi.fn();
+		installNavigatorGpu({
+			getPreferredCanvasFormat: vi.fn(() => "bgra8unorm"),
+			requestAdapter: vi.fn(),
+		});
+
+		await Shader.initialize({ device: first as unknown as GPUDevice });
+		const listenersAfterInit = Shader.deviceLostListenerCountForTests();
+
+		await expect(
+			Shader.initialize({
+				device: other as unknown as GPUDevice,
+				onDeviceLost: rejectedListener,
+			})
+		).rejects.toThrow(/already initialized|different device/i);
+		expect(Shader.deviceLostListenerCountForTests()).toBe(listenersAfterInit);
+
+		resolveLost({ reason: "unknown", message: "lost" } as GPUDeviceLostInfo);
+		await vi.waitFor(() => expect(Shader.isInitialized).toBe(false));
+		expect(rejectedListener).not.toHaveBeenCalled();
+	});
+
+	it("replaces options.onDeviceLost across dispose and re-init instead of accumulating callbacks", async () => {
+		let resolveSecondLost!: (info: GPUDeviceLostInfo) => void;
+		const secondLost = new Promise<GPUDeviceLostInfo>((resolve) => {
+			resolveSecondLost = resolve;
+		});
+		const first = withDestroy(createMockDevice());
+		const second = {
+			...withDestroy(createMockDevice()),
+			lost: secondLost,
+		} as unknown as MockDevice;
+		const firstListener = vi.fn();
+		const secondListener = vi.fn();
+		installNavigatorGpu({
+			getPreferredCanvasFormat: vi.fn(() => "bgra8unorm"),
+			requestAdapter: vi.fn(),
+		});
+
+		await Shader.initialize({
+			device: first as unknown as GPUDevice,
+			onDeviceLost: firstListener,
+		});
+		Shader.dispose();
+		expect(firstListener).toHaveBeenCalledOnce();
+
+		await Shader.initialize({
+			device: second as unknown as GPUDevice,
+			onDeviceLost: secondListener,
+		});
+
+		resolveSecondLost({ reason: "destroyed", message: "second lost" } as GPUDeviceLostInfo);
+		await vi.waitFor(() => expect(secondListener).toHaveBeenCalledOnce());
+		expect(firstListener).toHaveBeenCalledOnce();
+	});
+
+
+	it("updates options.onDeviceLost on the already-initialized fast path", async () => {
+		let resolveLost!: (info: GPUDeviceLostInfo) => void;
+		const lost = new Promise<GPUDeviceLostInfo>((resolve) => {
+			resolveLost = resolve;
+		});
+		const device = { ...withDestroy(createMockDevice()), lost } as unknown as MockDevice;
+		const firstListener = vi.fn();
+		const secondListener = vi.fn();
+		installNavigatorGpu({
+			getPreferredCanvasFormat: vi.fn(() => "bgra8unorm"),
+			requestAdapter: vi.fn(),
+		});
+
+		await Shader.initialize({
+			device: device as unknown as GPUDevice,
+			onDeviceLost: firstListener,
+		});
+		await Shader.initialize({ onDeviceLost: secondListener });
+
+		resolveLost({ reason: "unknown", message: "lost" } as GPUDeviceLostInfo);
+		await vi.waitFor(() => expect(secondListener).toHaveBeenCalledOnce());
+		expect(firstListener).not.toHaveBeenCalled();
+	});
+
+	it("notifies onDeviceLost listeners on Shader.dispose() so live buffers release staging", async () => {
+		const { StorageBuffer } = await import("../src/shader-buffer");
+		let resolveLost!: (info: GPUDeviceLostInfo) => void;
+		const lost = new Promise<GPUDeviceLostInfo>((resolve) => {
+			resolveLost = resolve;
+		});
+		const custom = {
+			...withDestroy(createMockDevice()),
+			lost,
+		} as unknown as MockDevice;
+		installNavigatorGpu({
+			getPreferredCanvasFormat: vi.fn(() => "bgra8unorm"),
+			requestAdapter: vi.fn(),
+		});
+
+		await Shader.initialize({ device: custom as unknown as GPUDevice });
+		const buffer = new StorageBuffer({
+			dataType: "array<f32>",
+			size: 2,
+			canCopySrc: true,
+			canCopyDst: true,
+		});
+		const pending = buffer.read();
+		const staging = custom._buffers.find((b) =>
+			(b.usage & GPUBufferUsage.MAP_READ) !== 0 && (b.usage & GPUBufferUsage.COPY_DST) !== 0
+		)!;
+		new Float32Array(staging._mapped!).set([1, 2]);
+		await pending;
+
+		const listener = vi.fn();
+		Shader.onDeviceLost(listener);
+
+		Shader.dispose();
+
+		expect(custom.destroy).not.toHaveBeenCalled();
+		expect(listener).toHaveBeenCalledOnce();
+		expect(staging.destroy).toHaveBeenCalled();
+		await expect(buffer.read()).rejects.toThrow(/device was lost/i);
+		expect(Shader.isInitialized).toBe(false);
+
+		resolveLost({ reason: "destroyed", message: "late" } as GPUDeviceLostInfo);
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(listener).toHaveBeenCalledOnce();
+	});
+
+	it("does not double-notify when a library-owned device.lost follows Shader.dispose()", async () => {
+		let resolveLost!: (info: GPUDeviceLostInfo) => void;
+		const lost = new Promise<GPUDeviceLostInfo>((resolve) => {
+			resolveLost = resolve;
+		});
+		const device = {
+			...withDestroy(createMockDevice()),
+			lost,
+		} as unknown as MockDevice;
+		installNavigatorGpu({
+			getPreferredCanvasFormat: vi.fn(() => "bgra8unorm"),
+			requestAdapter: vi.fn(async () => ({
+				requestDevice: vi.fn(async () => device),
+			})),
+		});
+
+		await Shader.initialize();
+		const listener = vi.fn();
+		Shader.onDeviceLost(listener);
+
+		Shader.dispose();
+		expect(listener).toHaveBeenCalledOnce();
+
+		resolveLost({ reason: "destroyed", message: "after destroy" } as GPUDeviceLostInfo);
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(listener).toHaveBeenCalledOnce();
+	});
 });

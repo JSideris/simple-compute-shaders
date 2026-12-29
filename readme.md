@@ -99,7 +99,7 @@ const unsub = Shader.onDeviceLost((info) => {
 Shader.dispose();
 ```
 
-`Shader.getDevice()` is an alias for `initialize()`. Calling `initialize()` again after success returns the same device (passing a different `device` throws). An injected `device` is caller-owned: `Shader.dispose()` / `Shader.destroy()` and device-lost handling never call `device.destroy()` on it.
+`Shader.getDevice()` is an alias for `initialize()`. Calling `initialize()` again after success returns the same device (passing a different `device` throws). An injected `device` is caller-owned: `Shader.dispose()` / `Shader.destroy()` and device-lost handling never call `device.destroy()` on it. `Shader.dispose()` cancels an in-flight `initialize()`, notifies `onDeviceLost` listeners, and releases library-owned devices only. Pass `onDeviceLost` again on a later `initialize()` to replace the previous options callback.
 
 ## ShaderBuffer
 
@@ -483,7 +483,7 @@ wgsl-plus emits mapping comments that this library understands:
 
 - Call `dispose()` (alias `destroy()`) on shaders and on buffers/textures/samplers you own.
 - Shaders do **not** dispose caller-owned resources passed in `bindingLayouts`.
-- `Shader.dispose()` / `Shader.destroy()` clear the shared device/adapter cache. They destroy the device only when this library created it; injected (caller-owned) devices are never destroyed.
+- `Shader.dispose()` / `Shader.destroy()` clear the shared device/adapter cache, cancel an in-flight `initialize()`, and notify `onDeviceLost` listeners. They destroy the device only when this library created it; injected (caller-owned) devices are never destroyed.
 - After device loss, recreate resources following `Shader.onDeviceLost` / `initialize({ onDeviceLost })` and a fresh `Shader.initialize()`.
 
 # How to Contribute
