@@ -3,7 +3,7 @@
 - Tracks library-owned vs caller-owned GPUDevice; Shader.dispose/destroy never destroy an injected device; device-lost handling never calls device.destroy().
 - Shader.dispose cancels in-flight initialize, notifies device-lost listeners, and replaces (rather than accumulates) the initialize `onDeviceLost` callback.
 
-v0.3.1
+2026-02-01 v0.3.1
 - Version bump for the 0.3.x API line published before PER-1653. No changelog notes were recorded with that version.
 
 2025-10-02 v0.3.0
