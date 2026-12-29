@@ -107,6 +107,7 @@ simple-compute-shaders/
 ├── site/
 │   ├── index.html
 │   ├── documentation.html
+│   ├── documentation.ts             # docs loader; owns import.meta.glob (same depth as HTML)
 │   ├── showcase.html
 │   ├── benchmarks.html
 │   ├── home.css / home.ts           # homepage-only
@@ -115,7 +116,7 @@ simple-compute-shaders/
 │   │   ├── shell.css                # shared sidebar chrome
 │   │   └── docs-content.css         # markdown typography
 │   ├── utils/
-│   │   ├── markdown.ts              # MD → HTML renderer only; globs live in documentation.html / documentation.ts
+│   │   ├── markdown.ts              # MD → HTML renderer only; globs live in documentation.ts
 │   │   ├── webgpu-guard.ts          # feature detect + fallback UI
 │   │   └── copy-install.ts          # npm install clipboard helper
 │   ├── examples/
@@ -322,14 +323,15 @@ Match Gearbox 2D docs UX:
 - Mobile: sidebar collapses ≤768px
 - Rewrite relative `.md` links in content to `#slug`
 
-Loader contract (same as Gearbox2D). `import.meta.glob` paths are **relative to the importing file**, not the Vite `site/` root. Put the loader in `site/documentation.html` (or a sibling `site/documentation.ts` at the same depth). From that location, `../docs/` resolves to **repo-root** `docs/`:
+Loader contract. `import.meta.glob` paths are **relative to the importing file**, not the Vite `site/` root. Put the loader in **`site/documentation.ts`** (same directory depth as `site/documentation.html`). `documentation.html` only loads that module (`<script type="module" src="./documentation.ts">`). From `site/documentation.ts`, `../docs/` resolves to **repo-root** `docs/`:
 
 ```ts
-// MUST be imported from site/documentation.html or site/documentation.ts
-// (both live directly under site/). Vite root: 'site' does not rewrite these paths.
+// site/documentation.ts — owns the globs. Vite root: 'site' does not rewrite these paths.
 const structureModules = import.meta.glob("../docs/structure.md", { query: "?raw", eager: true });
 const docModules = import.meta.glob("../docs/*.md", { query: "?raw", eager: true });
 ```
+
+Gearbox2D happens to inline the same `../docs/` globs in `site/documentation.html`. That works only because the HTML file sits directly under `site/`. This spec requires the TS module so operators do not put globs in `site/utils/` or other nested paths.
 
 `site/utils/markdown.ts` is the MD→HTML renderer only. It must **not** own these globs: from `site/utils/`, `"../docs/*.md"` resolves to `site/docs/*.md`, not repo `docs/*.md`. If a nested module must glob, use paths that still land on repo `docs/` (e.g. `"../../docs/*.md"` from `site/utils/`).
 
@@ -728,7 +730,7 @@ name: Site
 
 on:
   push:
-    branches: [master]
+    branches: [main, master]
   pull_request:
   workflow_dispatch:
 
@@ -756,11 +758,12 @@ jobs:
 
   deploy-site:
     needs: build-site
-    if: github.ref == 'refs/heads/master' && github.event_name == 'push'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: site
@@ -774,11 +777,13 @@ jobs:
 
 Rules:
 
-- Workflow-level and PR/`build-site` permissions stay `contents: read` (current `.github/workflows/ci.yml` requests no write). Only the master-push `deploy-site` job gets `contents: write`.
+- Workflow-level and PR/`build-site` permissions stay `contents: read` (current `.github/workflows/ci.yml` requests no write). Only the default-branch-push `deploy-site` job gets `contents: write`.
+- Push triggers include both `main` and `master`, matching `.github/workflows/ci.yml`. Deploy when the pushed ref is `refs/heads/master` **or** `refs/heads/main`.
+- `deploy-site` must `actions/checkout` before `JamesIves/github-pages-deploy-action`; the action needs a git workspace to push `gh-pages`. Downloading the site artifact is not a substitute for checkout.
 - PRs **build** the site but **do not** deploy and must not receive a write token.
 - Library unit tests remain required; site build failure fails CI once site lands.
 - Until the site is implemented, this workflow section stays inactive (spec only).
-- Alternative acceptable shape: a single job whose `permissions: contents: write` is **job-scoped** and whose deploy step is gated to master push — still never grant write at workflow level for `pull_request`.
+- Alternative acceptable shape: a single job whose `permissions: contents: write` is **job-scoped** and whose deploy step is gated to `main`/`master` push — still never grant write at workflow level for `pull_request`. That single job still needs checkout before deploy.
 
 ### 13.3 `llms` generation
 
@@ -824,7 +829,7 @@ Operator’s implementation PR is **done** when all of the following hold:
 
 ### Documentation
 
-7. `docs/structure.md` drives the sidebar; all listed pages exist and render via hash routes. Loader `import.meta.glob` paths resolve to repo `docs/*.md` from the importing module (put the loader in `site/documentation.html`).
+7. `docs/structure.md` drives the sidebar; all listed pages exist and render via hash routes. Loader `import.meta.glob` lives in `site/documentation.ts` (loaded by `documentation.html`) and resolves to repo `docs/*.md`.
 8. Initialization docs cover zero-arg init, BYO device, 0.3.1 `Shader.adapter` unset on BYO `device`, and PR #19 fields / static dispose with version callouts as needed.
 9. API Reference lists only public exports (`setBinding`, `swapBindings`, `read-only-storage`, `bool`→`u32` mapping); samples compile against the library typings.
 
@@ -843,7 +848,7 @@ Operator’s implementation PR is **done** when all of the following hold:
 14. Unique SEO/OG tags per page; social card present; favicons + manifest.
 15. `llms.txt` and generated `llms-full.txt` in build output; homepage `rel="llms"`.
 16. AA contrast; keyboard navigation; `aria-*` patterns in §12.
-17. CI builds site on PR with `contents: read`; deploys to Pages only from `master` with write scoped to the deploy job.
+17. CI builds site on PR with `contents: read`; deploys to Pages only from `main` or `master` pushes, with write scoped to the deploy job after `actions/checkout`.
 18. Footer/metadata match MIT license, author, GitHub, npm.
 19. No SPA framework dependencies added for the site.
 20. Manual pass on Chrome (WebGPU) + one non-WebGPU path (fallback UI).
