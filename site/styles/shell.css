@@ -124,6 +124,10 @@ main#main-content {
 	width: 100%;
 }
 
+main#main-content:focus:not(:focus-visible) {
+	outline: none;
+}
+
 /* Shared two-column workspace shell (Docs, Showcase, Benchmarks) */
 .shell-layout {
 	max-width: var(--content-max);

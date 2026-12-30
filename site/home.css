@@ -385,25 +385,37 @@
 /* Responsive: <= 768px (stacked hero, single-column features) */
 @media (max-width: 768px) {
 	.hero {
-		min-height: clamp(460px, 72svh, 640px);
-	}
-
-	.hero-scrim {
-		background:
-			linear-gradient(
-				180deg,
-				rgba(11, 14, 18, 0.88) 0%,
-				rgba(11, 14, 18, 0.72) 55%,
-				rgba(11, 14, 18, 0.36) 100%
-			);
+		flex-direction: column;
+		align-items: stretch;
+		min-height: auto;
 	}
 
 	.hero-inner {
-		padding: var(--space-8) var(--space-4);
+		padding: var(--space-8) var(--space-4) var(--space-6);
+		pointer-events: auto;
+	}
+
+	.hero-stage {
+		position: relative;
+		inset: auto;
+		z-index: 1;
+		width: 100%;
+		height: clamp(240px, 42svh, 340px);
+		border-top: 1px solid var(--border);
+	}
+
+	.hero-scrim {
+		background: linear-gradient(
+			180deg,
+			rgba(11, 14, 18, 0.32) 0%,
+			transparent 28%
+		);
 	}
 
 	.hero[data-demo-state="fallback"] .hero-stage,
 	.hero[data-demo-state="reduced-motion"] .hero-stage {
+		height: auto;
+		border-top: 0;
 		padding: 0 var(--space-4) var(--space-6);
 	}
 

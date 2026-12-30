@@ -27,6 +27,7 @@
 		content="Interactive WebGPU examples built with Simple Compute Shaders: Game of Life, reaction-diffusion, vector particles, offscreen passes, and zero-copy compute-to-render chaining."
 	/>
 	<meta name="twitter:image" content="./social-card.png" />
+	<meta name="twitter:image:alt" content="Simple Compute Shaders — Ergonomic WebGPU compute and 2D render shaders" />
 	<link rel="icon" type="image/svg+xml" href="./favicon.svg" />
 	<link rel="icon" href="./favicon.ico" sizes="any" />
 	<link rel="apple-touch-icon" href="./apple-touch-icon.png" />
@@ -75,9 +76,9 @@
 		</div>
 	</header>
 
-	<main id="main-content">
+	<main id="main-content" tabindex="-1">
 		<div class="shell-layout">
-			<aside class="shell-sidebar" id="showcase-sidebar">
+			<aside class="shell-sidebar" id="showcase-sidebar" aria-label="Example navigation">
 				<div class="shell-sidebar-header">
 					<h2 class="shell-sidebar-title">Examples</h2>
 					<button

@@ -83,38 +83,36 @@ function main() {
 		console.error(`Missing root readme.md at ${README_PATH}`);
 		process.exit(1);
 	}
+	if (!fs.existsSync(STRUCTURE_PATH)) {
+		console.error(`Missing docs structure file at ${STRUCTURE_PATH}`);
+		process.exit(1);
+	}
 
 	const rootLlms = fs.readFileSync(ROOT_LLMS_PATH, "utf8");
 	const readme = fs.readFileSync(README_PATH, "utf8");
+	const structureContent = fs.readFileSync(STRUCTURE_PATH, "utf8");
+	const entries = parseStructureEntries(structureContent);
+	if (entries.length === 0) {
+		console.error(`No documentation entries found in ${STRUCTURE_PATH}`);
+		process.exit(1);
+	}
+
+	const docSections = [];
+	for (const entry of entries) {
+		const docPath = path.join(DOCS_DIR, entry.file);
+		if (!fs.existsSync(docPath)) {
+			console.error(`Listed doc file missing: ${docPath}`);
+			process.exit(1);
+		}
+		docSections.push({
+			file: entry.file,
+			title: entry.title,
+			content: fs.readFileSync(docPath, "utf8"),
+		});
+	}
 
 	const publicLlmsOut = path.join(PUBLIC_DIR, "llms.txt");
 	fs.writeFileSync(publicLlmsOut, buildPublicLlmsTxt(rootLlms, version), "utf8");
-
-	const docSections = [];
-	if (fs.existsSync(STRUCTURE_PATH)) {
-		const structureContent = fs.readFileSync(STRUCTURE_PATH, "utf8");
-		const entries = parseStructureEntries(structureContent);
-		if (entries.length === 0) {
-			console.error(`No documentation entries found in ${STRUCTURE_PATH}`);
-			process.exit(1);
-		}
-		for (const entry of entries) {
-			const docPath = path.join(DOCS_DIR, entry.file);
-			if (!fs.existsSync(docPath)) {
-				console.error(`Listed doc file missing: ${docPath}`);
-				process.exit(1);
-			}
-			docSections.push({
-				file: entry.file,
-				title: entry.title,
-				content: fs.readFileSync(docPath, "utf8"),
-			});
-		}
-	} else {
-		console.log(
-			"Note: docs/structure.md not found yet; generating site/public/llms-full.txt from readme.md only.",
-		);
-	}
 
 	const publicLlmsFullOut = path.join(PUBLIC_DIR, "llms-full.txt");
 	fs.writeFileSync(

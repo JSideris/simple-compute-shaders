@@ -15,11 +15,9 @@
 }
 
 /* Sidebar scenario rows & non-clipped methodology tooltips */
-@media (min-width: 769px) {
-	#benchmarks-sidebar {
-		overflow: visible;
-		max-height: none;
-	}
+#benchmarks-sidebar {
+	overflow: visible;
+	max-height: none;
 }
 
 .bench-sidebar-row {
