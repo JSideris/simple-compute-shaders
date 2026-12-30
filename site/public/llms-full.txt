@@ -1,0 +1,2199 @@
+# Simple Compute Shaders — Full Documentation Corpus (v0.3.2)
+
+> Package: `simple-compute-shaders` v0.3.2 · MIT License · Website: https://jsideris.github.io/simple-compute-shaders/
+
+---
+
+<!-- Source: readme.md -->
+
+# Simple Compute Shaders
+
+- [Simple Compute Shaders on Github](https://github.com/JSideris/simple-compute-shaders)
+- [Simple Compute Shaders on NPM](https://www.npmjs.com/package/simple-compute-shaders)
+- [Follow me on X](https://x.com/joshsideris)
+
+**AI / agent docs:** [llms.txt](./llms.txt) (concise machine-oriented reference) · [readme.vibe.md](./readme.vibe.md) (compact API cheat sheet for coding agents)
+
+# See Also
+
+- [WGSL-Plus](https://www.npmjs.com/package/wgsl-plus) — linking and obfuscation for WGSL.
+
+# Introduction
+
+## Overview
+
+This library is a simplified wrapper around the WebGPU API for compute shaders and simple 2D fragment pipelines. It handles device setup, binding layouts, buffer/texture/sampler wrappers, and common pass patterns so you can focus on WGSL.
+
+## Features
+
+- One-call `Shader.initialize()` for adapter/device (or bring your own device).
+- `ComputeShader` and `RenderShader2d` with automatic binding injection.
+- `ShaderBuffer` / `ShaderTexture` / `ShaderSampler` wrappers with sane defaults.
+- Binding layouts with named groups for buffer/texture swapping.
+- Built-in uniforms: `execution_count`, `time`, and render size (`canvas_width` / `canvas_height` or `canvas_size`).
+- Workgroup helpers (`dispatchFor`, `calcWorkgroups`), blend presets, defines/constants.
+- Offscreen render targets, ping-pong textures, multi-pass encoding (`submitPasses` / `ShaderCommandBatch`).
+- Device-loss callbacks and `dispose()` / `destroy()` cleanup.
+- Integration with [WGSL-Plus](https://www.npmjs.com/package/wgsl-plus) obfuscated bindings.
+
+## Limitations
+
+- No custom vertex buffers or general mesh pipelines — `RenderShader2d` draws a managed fullscreen quad.
+- `GPUBufferUsage.MAP_WRITE` / `MAP_READ` on user buffers are unsupported (reads use internal staging copies).
+- Entry points default to `main` but can be overridden (`entryPoint`, `vertexEntryPoint`, `fragmentEntryPoint`).
+
+## Requirements
+
+- A browser (or environment) with WebGPU enabled in a secure context.
+- On some Linux setups, launch Chrome with `--enable-features=Vulkan,WebGPU` if WebGPU is software-only.
+
+# Getting Started
+
+## View Examples
+
+```bash
+npm run examples
+```
+
+Opens the Vite gallery (`examples/gallery`) with Hello Triangle, Game of Life, and RPS-9.
+
+## Installation
+
+```bash
+npm i simple-compute-shaders
+```
+
+## Basic Usage
+
+1. Install the package. Load WGSL as strings (hard-coded, bundler `asset/source`, or [wgsl-plus](https://www.npmjs.com/package/wgsl-plus)).
+2. Write WGSL without declaring bindings — they are injected. Default entry point is `main` (overridable).
+3. `await Shader.initialize()` once per app.
+4. Create buffers / textures / samplers.
+5. Construct `ComputeShader` or `RenderShader2d` with `bindingLayouts` (and `workgroupCount` for compute).
+6. Write inputs, then `dispatch()` / `pass()` (or encode into a batch). Use `requestAnimationFrame` for continuous rendering.
+7. Call `dispose()` on shaders and GPU resources you own when finished. Optionally subscribe with `Shader.onDeviceLost()`.
+
+## Examples
+
+- **Hello Triangle** — basic `RenderShader2d` usage.
+- **Game Of Life** — compute + render with buffer swapping.
+- **RPS-9** — 9-way Rock Paper Scissors cellular automaton.
+
+# Usage
+
+## Initialization
+
+```typescript
+await Shader.initialize();
+// or
+await Shader.initialize({
+  adapterOptions: { powerPreference: "high-performance" },
+  deviceDescriptor: { requiredFeatures: ["timestamp-query"] },
+});
+// or bring your own device / adapter / presentation format
+await Shader.initialize({
+  device: existingDevice,
+  adapter: existingAdapter,
+  presentationFormat: navigator.gpu.getPreferredCanvasFormat(),
+  onDeviceLost: (info) => console.error("device lost", info.message),
+});
+
+const unsub = Shader.onDeviceLost((info) => {
+  console.error("device lost", info.message);
+});
+
+// Tear down the shared device cache. Library-owned devices are destroyed;
+// caller-owned injected devices are not.
+Shader.dispose();
+```
+
+`Shader.getDevice()` is an alias for `initialize()`. Calling `initialize()` again after success returns the same device (passing a different `device` throws). An injected `device` is caller-owned: `Shader.dispose()` / `Shader.destroy()` and device-lost handling never call `device.destroy()` on it. `Shader.dispose()` cancels an in-flight `initialize()`, notifies `onDeviceLost` listeners, and releases library-owned devices only. Pass `onDeviceLost` again on a later `initialize()` to replace the previous options callback.
+
+## ShaderBuffer
+
+Abstract base for `StorageBuffer`, `UniformBuffer`, and `IndirectBuffer`.
+
+```typescript
+const buffer = new StorageBuffer({
+  dataType: "array<f32>",
+  size: 1024,          // element count for arrays
+  initialValue: data,  // optional
+  canCopyDst: true,    // required for write / writeEncoded
+  canCopySrc: true,    // required for read
+});
+```
+
+### BufferProps highlights
+
+- **dataType** — WGSL store type: primitives (`u32`/`f32`/`i32`/`bool`), vectors, matrices, atomics, `array<…>`, or `"struct"`.
+- **size** — required for arrays (element count, not bytes).
+- **structName** + **fields** — required when `dataType: "struct"`.
+- **canCopySrc** / **canCopyDst** / **canQueryResolve** — usage flags.
+
+Textures and samplers are **not** buffer data types — use `ShaderTexture` and `ShaderSampler`.
+
+### Struct buffers
+
+```typescript
+const particles = new StorageBuffer({
+  dataType: "struct",
+  structName: "Particle",
+  size: 256,
+  fields: [
+    { name: "position", dataType: "vec3<f32>" },
+    { name: "velocity", dataType: "vec3<f32>" },
+  ],
+  canCopyDst: true,
+  canCopySrc: true,
+});
+```
+
+### Reading and writing
+
+```typescript
+buffer.write(typedArray, offsetElements?);           // sync (queue.writeBuffer)
+buffer.writeEncoded(encoder, typedArray, offset?); // encoder-ordered copy for multi-pass
+const data = await buffer.read(offsetElements?, lengthElements?);
+buffer.dispose(); // or destroy()
+```
+
+`write` / `read` offsets and lengths are in **elements** (struct indices for struct buffers), not bytes. `write` is synchronous; only `read` is async.
+
+## ShaderTexture
+
+```typescript
+const tex = new ShaderTexture({
+  dataType: "texture_2d<f32>",
+  width: 512,
+  height: 512,
+  format: "rgba8unorm",
+  canCopyDst: true,
+  canRenderAttachment: true, // for RenderShader2d targets
+  storageAccess: "write",    // dual-usage: also STORAGE_BINDING
+});
+
+tex.write(bytes, { mipLevel: 0 });
+const view = tex.createRenderView({ mipLevel: 0 });
+tex.dispose();
+```
+
+Dual-usage textures support both sampled (`var`) and storage (`write-only-texture` / …) roles for ping-pong. Use `PingPongTexturePair` for an A/B pair helper.
+
+## ShaderSampler
+
+```typescript
+const sampler = new ShaderSampler({
+  magFilter: "linear",
+  minFilter: "linear",
+  addressModeU: "clamp-to-edge",
+  addressModeV: "clamp-to-edge",
+});
+// Bind with type: "var" and a matching sampled texture.
+```
+
+## PingPongTexturePair
+
+```typescript
+import { ComputeShader, PingPongTexturePair, dispatchSize } from "simple-compute-shaders";
+
+const pair = new PingPongTexturePair({
+  format: "rgba8unorm",
+  width,
+  height,
+});
+
+// Match WGSL `@workgroup_size(8, 8)`. workgroupCount is workgroups, not pixels:
+// ceil(width/8) × ceil(height/8), same pattern as Game of Life (1024 / 16 → 64).
+const shader = new ComputeShader({
+  code,
+  workgroupSize: [8, 8],
+  workgroupCount: dispatchSize([width, height], [8, 8]),
+  bindingLayouts: [{
+    default: [
+      { type: "var", name: "src", binding: pair.read },
+      { type: "write-only-texture", name: "dst", binding: pair.write },
+    ],
+  }],
+});
+
+for (let i = 0; i < steps; i++) {
+  shader.dispatch();
+  // Or: shader.dispatchFor(width, height);
+  pair.swapAndBind(shader, "src", "dst");
+}
+```
+
+## ComputeShader
+
+```typescript
+const shader = new ComputeShader({
+  code: wgsl,                          // @compute fn (default name "main")
+  workgroupCount: [32, 1],             // or [x, y, z]
+  // Tuple form matches `@workgroup_size(64)` → [64, 1, 1].
+  // A bare number N means [N, N, N] (every axis), not 1D.
+  workgroupSize: [64, 1, 1],           // for dispatchFor / calcWorkgroups
+  entryPoint: "main",                  // optional override
+  defines: { WIDTH: 1024 },            // prelude const WIDTH = 1024;
+  constants: { /* pipeline overrides */ },
+  label: "my-compute",
+  bindingLayouts: [{
+    default: [
+      { binding: buffer, name: "data", type: "storage" },
+    ],
+  }],
+  useExecutionCountBuffer: true,       // injects execution_count: u32
+  useTimeBuffer: true,                 // injects time: f32
+});
+
+await shader.ready;
+shader.dispatch();
+shader.dispatchFor(elementCount);      // ceil-div by workgroupSize
+shader.dispose();
+```
+
+### Workgroup helpers
+
+```typescript
+import { calcWorkgroups, dispatchSize, normalizeWorkgroupSize } from "simple-compute-shaders";
+
+shader.calcWorkgroups(1024);           // instance helper
+calcWorkgroups(1024, 64);              // -> 16
+dispatchSize([1024, 512], [16, 16]); // -> [64, 32, 1]
+```
+
+### Example
+
+```typescript
+await Shader.initialize();
+
+const dataBuffer = new StorageBuffer({
+  dataType: "array<f32>",
+  size: 2048,
+  canCopyDst: true,
+  canCopySrc: true,
+});
+
+const compute = new ComputeShader({
+  code: `
+    @compute @workgroup_size(64)
+    fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
+      let i = global_id.x;
+      if (i >= 2048u) { return; }
+      data[i] = data[i] * 2.0;
+    }
+  `,
+  workgroupCount: [32, 1],
+  workgroupSize: [64, 1, 1], // matches `@workgroup_size(64)`
+  bindingLayouts: [{
+    default: [{ binding: dataBuffer, name: "data", type: "storage" }],
+  }],
+});
+
+const data = new Float32Array(2048);
+for (let i = 0; i < data.length; i++) data[i] = Math.random();
+dataBuffer.write(data);
+compute.dispatch();
+const out = await dataBuffer.read();
+```
+
+## RenderShader2d
+
+```typescript
+// Onscreen (canvas presentation format is used automatically):
+const render = new RenderShader2d({
+  code: fragmentWgsl,              // @fragment fn (default "main")
+  canvas,
+  blend: "alpha",                  // "none" | "alpha" | "additive" | "multiply" | "premultiplied-alpha" | GPUBlendState
+  writeMask: undefined,
+  vertexEntryPoint: "main",
+  fragmentEntryPoint: "main",
+  sizeBufferStyle: "floats",       // "floats" | "vector" | "none"
+  // floats -> canvas_width, canvas_height; vector -> canvas_size
+  bindingLayouts: [/* ... */],
+});
+
+// Offscreen-only (omit canvas). Format comes from target, or set targetFormat alone:
+const offscreen = new RenderShader2d({
+  code: fragmentWgsl,
+  target: offscreenTex,            // must use canRenderAttachment: true
+  // targetFormat: "rgba8unorm",   // use instead of target when passing per-pass targets
+  bindingLayouts: [/* ... */],
+});
+// If both canvas and target/targetFormat are set, targetFormat must equal Shader.presentationFormat.
+
+render.pass();
+render.pass({
+  target: otherTex,
+  loadOp: "load",
+  clearValue: { r: 0, g: 0, b: 0, a: 1 },
+  mipLevel: 0,
+});
+render.setTarget(otherTex); // change default offscreen target
+render.dispose();
+```
+
+Built-in size uniforms track the active canvas or offscreen target (including mip-aware views from `createRenderView`).
+
+### Example
+
+```typescript
+await Shader.initialize();
+
+const color = new UniformBuffer({
+  dataType: "vec4<f32>",
+  canCopyDst: true,
+  initialValue: [1, 0, 0, 1],
+});
+
+const renderShader = new RenderShader2d({
+  code: `
+    @fragment
+    fn main() -> @location(0) vec4<f32> {
+      return color;
+    }
+  `,
+  bindingLayouts: [{
+    default: [{ type: "uniform", name: "color", binding: color }],
+  }],
+  canvas: document.getElementById("myCanvas") as HTMLCanvasElement,
+});
+
+function frame() {
+  const t = Date.now() / 1000;
+  color.write(new Float32Array([
+    Math.sin(t) * 0.5 + 0.5,
+    Math.sin(t * 1.667) * 0.5 + 0.5,
+    Math.sin(t * 1.333) * 0.5 + 0.5,
+    1,
+  ]));
+  renderShader.pass();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+```
+
+## Binding layouts (`BindingGroupDef`)
+
+`bindingLayouts` is an array of `BindingGroupDef` objects. Each layout is a record of **named groups** → `BindingDef[]`.
+
+```typescript
+type BindingDef = {
+  type: BindingType;
+  name: string;
+  binding: ShaderBuffer | ShaderTexture | ShaderSampler;
+};
+
+type BindingType =
+  | "storage" | "read-only-storage" | "uniform"
+  | "write-only-texture" | "read-only-texture" | "read-write-texture"
+  | "var"; // sampled textures and samplers
+```
+
+Within a layout, every named group must list the same binding names/types in the same order (for swapping). Layout index becomes WGSL `@group(N)`.
+
+### Buffer / group swapping
+
+```typescript
+const shader = new ComputeShader({
+  code,
+  workgroupCount: [64, 64],
+  bindingLayouts: [{
+    group1: [
+      { binding: buffers[0], name: "currentState", type: "storage" },
+      { binding: buffers[1], name: "nextState", type: "storage" },
+    ],
+    group2: [
+      { binding: buffers[1], name: "currentState", type: "storage" },
+      { binding: buffers[0], name: "nextState", type: "storage" },
+    ],
+  }],
+});
+
+shader.dispatch({
+  bindGroups: { 0: swapState === 0 ? "group1" : "group2" },
+});
+```
+
+Or swap resources in place without alternate groups:
+
+```typescript
+shader.setBinding("src", textureA);
+shader.swapBindings("src", "dst");
+```
+
+## Multi-pass encoding (compute → render)
+
+```typescript
+import { submitPasses, ShaderCommandBatch, recordPasses, releasePassRecording } from "simple-compute-shaders";
+
+// One submit for several passes (no CPU round-trip):
+submitPasses((encoder) => {
+  compute.encodePass(encoder);
+  compute.encodePassFor(encoder, width * height);
+  render.encodePass(encoder, { loadOp: "load" });
+});
+
+// Or an owned batch:
+const batch = new ShaderCommandBatch();
+compute.encodePass(batch.encoder);
+render.encodePass(batch.encoder);
+batch.submit();
+
+// Or wrap a caller-owned encoder:
+const encoder = recordPasses((e) => compute.encodePass(e));
+// ... finish/submit yourself, then:
+releasePassRecording(encoder);
+```
+
+Await `shader.ready` before `encodePass` / `encodePassFor`.
+
+## Profiling
+
+```typescript
+import { measurePass, createTimestampProfiler } from "simple-compute-shaders";
+
+const { cpuMs } = await measurePass(() => shader.dispatch());
+
+const profiler = createTimestampProfiler({
+  // requires initialize({ deviceDescriptor: { requiredFeatures: ["timestamp-query"] } })
+});
+profiler.destroy();
+```
+
+## Built-in WGSL uniforms
+
+| Name | Type | When |
+|---|---|---|
+| `execution_count` | `u32` | default on (rename via `executionCountBufferName`) |
+| `time` | `f32` seconds | default on (rename via `timeBufferName`) |
+| `canvas_width` / `canvas_height` | `f32` | render, `sizeBufferStyle: "floats"` (default) |
+| `canvas_size` | `vec2<f32>` | render, `sizeBufferStyle: "vector"` |
+
+Do not declare these in your WGSL — they are injected.
+
+## WGSL-Plus bindings
+
+List binding names with **quoted** `#binding` syntax for obfuscation:
+
+```wgsl
+#binding "data"
+#binding "canvas_size"
+```
+
+wgsl-plus emits mapping comments that this library understands:
+
+```wgsl
+//#!binding data _x0
+//#!binding canvas_size _x1
+```
+
+## Disposal and device loss
+
+- Call `dispose()` (alias `destroy()`) on shaders and on buffers/textures/samplers you own.
+- Shaders do **not** dispose caller-owned resources passed in `bindingLayouts`.
+- `Shader.dispose()` / `Shader.destroy()` clear the shared device/adapter cache, cancel an in-flight `initialize()`, and notify `onDeviceLost` listeners. They destroy the device only when this library created it; injected (caller-owned) devices are never destroyed.
+- After device loss, recreate resources following `Shader.onDeviceLost` / `initialize({ onDeviceLost })` and a fresh `Shader.initialize()`.
+
+# How to Contribute
+
+Suggestions, feedback, and bugfixes are welcome. For major API changes, speak with the maintainer first.
+
+# License
+
+MIT — see [LICENSE](./LICENSE).
+
+---
+
+<!-- Source: docs/introduction.md (Introduction) -->
+
+# Introduction
+
+**Simple Compute Shaders** (`v0.3.2`) is an ergonomic TypeScript and JavaScript wrapper around the WebGPU API for running compute shaders and fullscreen 2D fragment pipelines.
+
+Instead of manually wiring bind group layouts, pipeline layouts, vertex buffers, and staging readbacks for every prototype, you initialize WebGPU once, declare typed GPU resources, write plain WGSL without hand-writing `@group` / `@binding` declarations (the library injects them automatically), and dispatch or chain GPU passes.
+
+## Key Features
+
+- **Flexible WebGPU initialization**: Acquire an adapter and device in one call with `Shader.initialize()`, or bring your own `GPUDevice` / `GPUAdapter` (`v0.3.2`) when embedding alongside another engine.
+- **Compute and 2D fragment pipelines**: `ComputeShader` and `RenderShader2d` inject `@group`/`@binding` declarations, WGSL `const` `defines`, and pipeline `override` `constants` automatically.
+- **Typed GPU resource wrappers**: `StorageBuffer`, `UniformBuffer`, `IndirectBuffer`, `ShaderTexture`, and `ShaderSampler` provide WGSL-aware sizing, alignment, struct serialization, and element-indexed host transfers.
+- **Named binding layouts & live rebinding**: Define named groups in `bindingLayouts` (`BindingGroupDef`) for buffer/texture swapping at pass time, or rebind resources in place with `setBinding()` and `swapBindings()` without recreating pipelines.
+- **Built-in uniforms**: Automatic `execution_count` (`u32`) and `time` (`f32`) uniforms on all shaders, plus render size uniforms (`canvas_width` / `canvas_height` or `canvas_size`) on `RenderShader2d`.
+- **Workgroup & blending ergonomics**: `dispatchFor()`, `encodePassFor()`, `calcWorkgroups()`, `dispatchSize()`, and `normalizeWorkgroupSize()` for compute dispatches, plus named `BlendPreset` modes and `resolveBlendState()` for 2D rendering.
+- **Offscreen targets, ping-pong & multi-pass chaining**: Render into `ShaderTexture` targets, alternate textures with `PingPongTexturePair`, and chain compute-to-render passes into a single GPU submission with `submitPasses()`, `recordPasses()`, and `ShaderCommandBatch`.
+- **Lifecycle & diagnostics**: Device-loss notifications (`Shader.onDeviceLost` / `options.onDeviceLost`), idempotent `dispose()` / `destroy()` cleanup on instances and `Shader`, GPU debug `label` propagation, and prelude-aware error line mapping.
+- **WGSL-Plus integration**: Works out of the box with [WGSL-Plus](https://www.npmjs.com/package/wgsl-plus) for WGSL module linking and `#binding "name"` obfuscation.
+
+## Limitations
+
+Keep these intentional scope boundaries in mind when evaluating the library:
+
+- **Fullscreen-quad rendering only**: `RenderShader2d` always draws an internal managed fullscreen quad (two triangles). Custom vertex buffers and general 3D/2D mesh pipelines are not supported.
+- **No user `MAP_READ` / `MAP_WRITE` buffers**: `GPUBufferUsage.MAP_WRITE` and `GPUBufferUsage.MAP_READ` are not exposed on user buffers. CPU readbacks via `buffer.read()` use internal staging copies and require `canCopySrc: true`.
+- **Entry point defaults**: Compute and render entry points default to `"main"`. You can override them per shader via `entryPoint`, `vertexEntryPoint`, and `fragmentEntryPoint`.
+
+## Typical Workflow
+
+1. **Install the package** (`npm i simple-compute-shaders`) and load WGSL as inline strings, arrays of strings, bundler raw imports, or [WGSL-Plus](https://www.npmjs.com/package/wgsl-plus) output.
+2. **Write WGSL without binding declarations** — `@group` / `@binding` entries and enabled built-in uniforms are injected into the shader prelude automatically.
+3. **Initialize WebGPU once** with `await Shader.initialize()` (or inject an existing `GPUDevice` / `GPUAdapter`).
+4. **Allocate resources** with `StorageBuffer`, `UniformBuffer`, `IndirectBuffer`, `ShaderTexture`, `ShaderSampler`, or `PingPongTexturePair`.
+5. **Create pipelines** with `new ComputeShader({ ... })` or `new RenderShader2d({ ... })` using `bindingLayouts`.
+6. **Upload data and execute passes** via `buffer.write()`, `compute.dispatch()` / `dispatchFor()`, `render.pass()`, or multi-pass encoding via `submitPasses()`. Use `requestAnimationFrame` for continuous rendering.
+7. **Clean up and handle device loss** by calling `dispose()` on shaders and resources you own, subscribing to `Shader.onDeviceLost()`, and optionally calling `Shader.dispose()` on teardown.
+
+## Next Steps
+
+- **Getting Started**: [Installation & Browser Support](installation.md) · [Initialization & Device Lifecycle](initialization.md)
+- **Core Pipelines**: [Compute Shaders](compute-shaders.md) · [Buffers & Struct Serialization](buffers.md) · [2D Render Shaders](render-shaders-2d.md)
+- **Reference & Agents**: [API Reference](api-reference.md) · [AI-Agent Docs](ai-agent-docs.md)
+- **Interactive Demos & Data**: [Examples Showcase](./showcase.html) · [Benchmarks](./benchmarks.html)
+- **Local Gallery & Links**: Run `npm run examples` to launch `examples/gallery` (Hello Triangle, Game of Life, and RPS-9). See the package on [npm](https://www.npmjs.com/package/simple-compute-shaders), browse the source on [GitHub](https://github.com/JSideris/simple-compute-shaders), or pair it with [WGSL-Plus](https://www.npmjs.com/package/wgsl-plus).
+
+---
+
+<!-- Source: docs/installation.md (Installation & Browser Support) -->
+
+# Installation & Browser Support
+
+## Install via npm
+
+Install `simple-compute-shaders` (`v0.3.2`, MIT License):
+
+```bash
+npm i simple-compute-shaders
+```
+
+## Browser & Environment Requirements
+
+- **WebGPU & secure context**: WebGPU requires a supported browser running in a **secure context** (`https://` or `http://localhost`).
+- **Linux Chrome setups**: On some Linux configurations where WebGPU is disabled or falls back to software-only rendering, launch Chrome with:
+  ```bash
+  google-chrome --enable-features=Vulkan,WebGPU
+  ```
+- **Feature detection**: Check for `navigator.gpu` before calling `Shader.initialize()` so unsupported environments render a graceful fallback UI instead of throwing an uncaught error:
+
+```typescript
+const hasWebGpu = typeof navigator !== "undefined" && !!navigator.gpu;
+
+if (!hasWebGpu) {
+	// Render a fallback message with browser/WebGPU setup instructions
+	// instead of calling Shader.initialize().
+	console.warn("WebGPU is not available in this browser or context.");
+}
+```
+
+## Package Entry Points & TypeScript Types
+
+`simple-compute-shaders` publishes dual CommonJS and ES Module builds along with TypeScript declarations:
+
+| Format | `package.json` Field | Entry Path |
+|---|---|---|
+| CommonJS | `main` / `exports["."].require` | `./dist/cjs/index.js` |
+| ES Modules | `module` / `exports["."].import` | `./dist/esnext/index.js` |
+| TypeScript declarations | `types` / `exports["."].types` | `./dist/esnext/index.d.ts` |
+
+- **WebGPU types included**: `@webgpu/types` (`^0.1.54`) is a direct dependency of the package, and the entry point includes `/// <reference types="@webgpu/types" preserve="true" />` so types like `GPUDevice`, `GPUAdapter`, `GPUTextureFormat`, and `GPUCommandEncoder` are available to TypeScript projects automatically.
+
+## Loading WGSL Shaders
+
+`ComputeShader` and `RenderShader2d` accept WGSL source as a single `string` or a `string[]` (joined with `"\n"`). Common ways to author and load WGSL include:
+
+- **Inline template literals**: Ideal for small shaders and quick prototypes.
+- **Modular string arrays**: Pass `code: [commonMathWgsl, mainWgsl]` to compose shared WGSL snippets.
+- **Bundler raw imports**: Import `.wgsl` files as strings using Vite `?raw` imports (`import shaderCode from "./sim.wgsl?raw"`) or webpack `asset/source` rules.
+- **WGSL-Plus**: Compile linked and obfuscated WGSL with [WGSL-Plus](https://www.npmjs.com/package/wgsl-plus) using quoted `#binding "name"` directives (see [Compute Shaders](compute-shaders.md#wgsl-plus-bindings)).
+
+## Local Development Gallery
+
+If you are working from a local clone of the repository, launch the interactive gallery (`examples/gallery` — Hello Triangle, Game of Life, and RPS-9) with:
+
+```bash
+npm run examples
+```
+
+## Quick-Start Verification
+
+This minimal example initializes WebGPU, uploads 64 floats, increments each element on the GPU, reads the result back, and disposes the resources:
+
+```typescript
+import { Shader, ComputeShader, StorageBuffer } from "simple-compute-shaders";
+
+await Shader.initialize();
+
+const buf = new StorageBuffer({
+	dataType: "array<f32>",
+	size: 64,
+	canCopyDst: true,
+	canCopySrc: true,
+});
+
+const cs = new ComputeShader({
+	code: `
+		@compute @workgroup_size(64)
+		fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+			data[id.x] = data[id.x] + 1.0;
+		}
+	`,
+	workgroupCount: [1, 1],
+	workgroupSize: [64, 1, 1], // matches @workgroup_size(64)
+	bindingLayouts: [
+		{
+			default: [{ type: "storage", name: "data", binding: buf }],
+		},
+	],
+});
+
+buf.write(new Float32Array(64));
+cs.dispatch();
+
+const out = await buf.read();
+console.log(out[0]); // 1
+
+cs.dispose();
+buf.dispose();
+```
+
+## Next Steps
+
+- Learn about device ownership, bring-your-own device injection, and recovery in [Initialization & Device Lifecycle](initialization.md).
+- Dive into workgroup sizing, named bind groups, and `defines`/`constants` in [Compute Shaders](compute-shaders.md).
+
+---
+
+<!-- Source: docs/initialization.md (Initialization & Device Lifecycle) -->
+
+# Initialization & Device Lifecycle
+
+Call `await Shader.initialize()` once before constructing any `ComputeShader`, `RenderShader2d`, `ShaderBuffer`, `ShaderTexture`, `ShaderSampler`, or `PingPongTexturePair`. Constructing a GPU resource before initialization completes throws synchronously.
+
+## Initialization Paths
+
+### 1. Default Request Path
+
+With no arguments (or with WebGPU request descriptors), `Shader.initialize()` requests an adapter from `navigator.gpu.requestAdapter()` and a device from `adapter.requestDevice()`:
+
+```typescript
+import { Shader } from "simple-compute-shaders";
+
+// Zero-argument default path
+await Shader.initialize();
+
+// Or pass WebGPU adapter / device request descriptors
+await Shader.initialize({
+	adapterOptions: { powerPreference: "high-performance" },
+	deviceDescriptor: { requiredFeatures: ["timestamp-query"] },
+});
+```
+
+On the default path, `Shader.initialize()` rejects with an `Error` if `navigator.gpu` is unavailable (unsupported browser or insecure context), if `requestAdapter()` returns `null`, or if `requestDevice()` returns `null`. The resulting device is **library-owned**.
+
+### 2. Bring-Your-Own `GPUDevice` (`0.3.1+`, expanded in `0.3.2`)
+
+If your application or engine already manages a `GPUDevice`, inject it directly to skip `requestAdapter()` and `requestDevice()`:
+
+```typescript
+// Minimal injection (0.3.1+)
+await Shader.initialize({ device: existingDevice });
+
+// Full v0.3.2 injection options
+await Shader.initialize({
+	device: existingDevice,
+	adapter: existingAdapter,
+	presentationFormat: navigator.gpu.getPreferredCanvasFormat(),
+	onDeviceLost: (info) => {
+		console.error("WebGPU device lost:", info.message);
+	},
+});
+```
+
+An injected `device` is **caller-owned**: `Shader.dispose()`, `Shader.destroy()`, and `device.lost` handling **never** call `device.destroy()` on it.
+
+### 3. Adapter-Only Injection (`0.3.2`)
+
+Passing `{ adapter, deviceDescriptor? }` without `device` skips `navigator.gpu.requestAdapter()`, calls `adapter.requestDevice(options.deviceDescriptor)`, stores `Shader.adapter`, and produces a **library-owned** device (which `Shader.dispose()` will destroy on teardown):
+
+```typescript
+await Shader.initialize({
+	adapter: existingAdapter,
+	deviceDescriptor: { requiredFeatures: ["timestamp-query"] },
+});
+```
+
+## `InitializeOptions` Reference
+
+| Option | Type | Description |
+|---|---|---|
+| `adapterOptions` | `GPURequestAdapterOptions` | Passed to `navigator.gpu.requestAdapter()` on the default path. |
+| `deviceDescriptor` | `GPUDeviceDescriptor` | Passed to `adapter.requestDevice()` on the default and adapter-only paths. |
+| `device` | `GPUDevice` | Bring-your-own device (caller-owned). Skips `requestAdapter()` / `requestDevice()` and is never destroyed by `Shader.dispose()`. |
+| `adapter` | `GPUAdapter` | Optional adapter stored alongside an injected `device`, or used to call `adapter.requestDevice()` when `device` is omitted (`v0.3.2`). |
+| `presentationFormat` | `GPUTextureFormat` | Overrides the canvas presentation format. Fallback order when omitted: `navigator.gpu.getPreferredCanvasFormat()` (when `navigator.gpu` exists) → `"bgra8unorm"`. |
+| `onDeviceLost` | `DeviceLostListener` | Callback `(info: GPUDeviceLostInfo) => void` invoked when the active device is lost. Shares the same channel as `Shader.onDeviceLost()`. Calling `initialize({ onDeviceLost })` again replaces the previous options callback rather than accumulating duplicates; cleared by `Shader.dispose()`. |
+
+## Static & Lifecycle API
+
+| Member | Kind | Behavior |
+|---|---|---|
+| `Shader.initialize(options?)` | `static method` | Acquires or reuses the shared `GPUDevice` and returns `Promise<GPUDevice>`. |
+| `Shader.getDevice(options?)` | `static method` | Alias for `Shader.initialize(options)`. |
+| `Shader.isInitialized` | `static getter` | `boolean` readiness flag. `true` after initialization succeeds; reset to `false` on `device.lost` or `Shader.dispose()`. |
+| `Shader.device` | `static property` | Active `GPUDevice` (cleared on device loss or `Shader.dispose()`). |
+| `Shader.adapter` | `static property` | Active `GPUAdapter` when available (see the `0.3.1` vs. `0.3.2` note below). |
+| `Shader.presentationFormat` | `static property` | Resolved `GPUTextureFormat` (`options.presentationFormat` → `navigator.gpu.getPreferredCanvasFormat()` → `"bgra8unorm"`). |
+| `Shader.onDeviceLost(listener)` | `static method` | Registers a `DeviceLostListener` and returns an unsubscribe `() => void` function. Shares the same notification channel as `options.onDeviceLost` (both may be used together). Stale `device.lost` events from previously replaced or disposed devices are ignored. Subscriptions registered via `Shader.onDeviceLost()` remain active across `Shader.dispose()` until unsubscribed. |
+| `instance.dispose()` / `instance.destroy()` | `instance method` | Available on `ComputeShader`, `RenderShader2d`, `ShaderBuffer`, `ShaderTexture`, `ShaderSampler`, and `PingPongTexturePair`. On shaders, releases shader-owned GPU resources (internal `time` / `execution_count` buffers, render size uniform buffers, fullscreen-quad vertex buffer, and pipeline/bind-group references). Does **not** dispose caller-owned bindings passed in `bindingLayouts`, does **not** dispose `defaultTarget`, and does **not** destroy the shared `Shader.device`. Idempotent. |
+| `Shader.dispose()` / `Shader.destroy()` | `static method` (`v0.3.2`) | Tears down the shared `device` / `adapter` / `presentationFormat` cache (`Shader.isInitialized` becomes `false`), cancels any in-flight `Shader.initialize()` call (rejecting it with an `Error` whose `name` is `"InitializeCancelledError"` and quietly destroying any late-resolving library-owned device), notifies all `onDeviceLost` listeners with `{ reason: "destroyed", message: "Shader.dispose() released the WebGPU device." }` so live buffers/textures release internal staging resources, clears the `options.onDeviceLost` callback (while preserving `Shader.onDeviceLost()` subscriptions), and calls `device.destroy()` **only** when the device is library-owned — **never** on an injected caller-owned device. Idempotent. |
+
+### `Shader.adapter` in `0.3.1` vs. `0.3.2`
+
+- In **`0.3.1`**, the default request path populated `Shader.device`, `Shader.adapter`, and `Shader.presentationFormat`, while `Shader.initialize({ device })` set `Shader.device` and `Shader.presentationFormat` only and left `Shader.adapter` unset (`undefined`).
+- In **`0.3.2`**, you can optionally pass `adapter` alongside a bring-your-own `device` (or pass `adapter` alone to call `adapter.requestDevice()`), which populates `Shader.adapter`. However, when only `device` is injected without `adapter`, `Shader.adapter` remains unset. Always guard reads of `Shader.adapter` rather than assuming it is defined.
+
+## Re-Initialization, Concurrency & Recovery Rules
+
+- **Repeated `initialize()` calls**: Calling `Shader.initialize()` again after initialization succeeds returns the existing `Shader.device` (and replaces the `options.onDeviceLost` callback if a new one is passed).
+- **Conflicting device injection**: Passing a **different** `device` (`options.device !== Shader.device`) while already initialized rejects with an `Error`. Pass the same device, omit `device`, or wait for device loss / call `Shader.dispose()` before replacing it.
+- **Concurrent callers**: Multiple concurrent `Shader.initialize()` calls share a single in-flight promise (the first caller's options win).
+- **Device-loss handling**: When `device.lost` resolves for the active device, the library clears cached GPU state and notifies listeners. Device-loss handling **never** calls `device.destroy()`.
+- **Post-loss / post-dispose errors**: Calling methods on shaders, buffers, or textures created on a lost or disposed device throws an error instructing you to recreate them after re-initializing.
+
+## Device-Loss Recovery Example
+
+```typescript
+import { Shader, StorageBuffer, ComputeShader } from "simple-compute-shaders";
+
+let dataBuffer: StorageBuffer | undefined;
+let compute: ComputeShader | undefined;
+
+async function initPipeline(): Promise<void> {
+	await Shader.initialize();
+
+	dataBuffer = new StorageBuffer({
+		dataType: "array<f32>",
+		size: 256,
+		canCopyDst: true,
+		canCopySrc: true,
+	});
+
+	compute = new ComputeShader({
+		code: `
+			@compute @workgroup_size(64)
+			fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+				data[id.x] = data[id.x] + 1.0;
+			}
+		`,
+		workgroupCount: [4, 1],
+		workgroupSize: [64, 1, 1],
+		bindingLayouts: [
+			{
+				default: [{ type: "storage", name: "data", binding: dataBuffer }],
+			},
+		],
+	});
+
+	await compute.ready;
+}
+
+const unsubscribe = Shader.onDeviceLost(async (info) => {
+	console.warn(`WebGPU device lost (${info.reason}): ${info.message}`);
+
+	// Release old JS/GPU wrapper references
+	compute?.dispose();
+	dataBuffer?.dispose();
+	compute = undefined;
+	dataBuffer = undefined;
+
+	// If the loss was not an intentional teardown, re-initialize and rebuild
+	if (info.reason !== "destroyed") {
+		await initPipeline();
+	}
+});
+
+await initPipeline();
+
+// On app unmount:
+unsubscribe();
+compute?.dispose();
+dataBuffer?.dispose();
+Shader.dispose();
+```
+
+## Next Steps
+
+- Build compute pipelines in [Compute Shaders](compute-shaders.md).
+- Allocate typed storage and uniform buffers in [Buffers & Struct Serialization](buffers.md).
+- Inspect compilation and validation errors in [Error Diagnostics & Labels](error-diagnostics.md).
+
+---
+
+<!-- Source: docs/compute-shaders.md (Compute Shaders) -->
+
+# Compute Shaders
+
+`ComputeShader` wraps a WebGPU compute pipeline (`GPUComputePipeline`). It automatically injects `@group` / `@binding` declarations, WGSL `const` `defines`, and optional built-in `execution_count` / `time` uniforms before your WGSL source.
+
+## `ComputeShaderProps`
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `code` | `string \| string[]` | *required* | WGSL compute source. Arrays are joined with `"\n"`. Do **not** declare `@group` / `@binding` bindings or enabled built-in uniforms — they are auto-injected. |
+| `bindingLayouts` | `BindingGroupDef[]` | `[]` | Array of named bind-group maps (`Record<string, BindingDef[]>`). Layout index `i` maps to `@group(i)` and entry index `j` maps to `@binding(j)`. All named groups within the same layout must declare identical binding names, types, `baseType`, and `dataType` in the same order. |
+| `workgroupCount` | `[number, number] \| [number, number, number]` | *required* | Dispatch dimensions in **workgroups**, not pixels or elements. A `0` in any axis logs a warning at construction and skips `dispatch()` / `encodePass()` safely to prevent GPU crashes. |
+| `workgroupSize` | `number \| [number, number] \| [number, number, number]` | `[1, 1, 1]` | Local workgroup size used by `calcWorkgroups()`, `dispatchFor()`, and `encodePassFor()`. Must match your WGSL `@workgroup_size(...)` for exact coverage. Each axis must be a positive integer. |
+| `entryPoint` | `string` | `"main"` | WGSL compute entry point name. Must be a valid WGSL identifier. |
+| `defines` | `Record<string, ShaderDefineValue>` | `undefined` | Compile-time WGSL `const <name> = <value>;` declarations injected at the top of the prelude **before** bindings (`number \| boolean \| string`). Numbers must be finite; strings are emitted as raw WGSL expressions (for example `"vec3(1.0, 0.0, 0.0)"`); keys must be valid WGSL identifiers. |
+| `constants` | `Record<string, number>` | `undefined` | WebGPU pipeline-overridable constants forwarded to `compute.constants` for WGSL `override` declarations. |
+| `useExecutionCountBuffer` | `boolean` | `true` | When `true`, injects a `u32` uniform incremented after each dispatch/pass. |
+| `executionCountBufferName` | `string` | `"execution_count"` | WGSL variable name for the built-in execution-count uniform. |
+| `useTimeBuffer` | `boolean` | `true` | When `true`, injects an `f32` elapsed-seconds uniform. |
+| `timeBufferName` | `string` | `"time"` | WGSL variable name for the built-in time uniform. |
+| `label` | `string` | `"ComputeShader"` | GPU debug label propagated to the shader module, pipeline, pipeline layout, bind group layouts, and bind groups. |
+
+### `workgroupCount` vs. `workgroupSize` Normalization
+
+- `workgroupCount` is always specified in **workgroups**, never raw element counts or pixels.
+- In `workgroupSize`, a bare number `N` normalizes to `[N, N, N]` (applied uniformly to all three axes), while a 2-tuple `[x, y]` pads to `[x, y, 1]`. To match `@workgroup_size(64)` in WGSL, pass `workgroupSize: [64, 1, 1]` (not `64`).
+
+## Instance Properties & Methods
+
+| Member | Signature / Type | Description |
+|---|---|---|
+| `ready` | `Promise<void>` | Settles once shader module compilation and pipeline validation complete. Rejects with `ShaderCompilationError` or `ShaderValidationError` on failure. **Always `await shader.ready` before `encodePass()` or `encodePassFor()`.** |
+| `workgroupSize` | `readonly [number, number, number]` | Normalized 3D workgroup size tuple. |
+| `executionCount` | `number` | Current execution counter value. |
+| `time` | `number` | Accumulated elapsed time in seconds since the first dispatch/pass. |
+| `dispatch(opts?)` | `(opts?: ComputePassOptions) => void` | Records and immediately submits a single compute pass using the constructor `workgroupCount`. |
+| `dispatchFor(x, y?, z?, opts?)` | `(x: number, y?: number, z?: number, opts?: ComputePassOptions) => void` | Computes workgroup counts from element dimensions `(x, y = 1, z = 1)` via `calcWorkgroups()` and submits a compute pass without mutating `props.workgroupCount`. |
+| `encodePass(encoder, opts?)` | `(commandEncoder: GPUCommandEncoder, opts?: ComputePassOptions) => void` | Records a compute pass into an existing `GPUCommandEncoder` without submitting. Requires `await shader.ready`. Updates built-in uniforms via `writeEncoded()`. |
+| `encodePassFor(encoder, x, y?, z?, opts?)` | `(commandEncoder: GPUCommandEncoder, x: number, y?: number, z?: number, opts?: ComputePassOptions) => void` | Element-count variant of `encodePass()`. Requires `await shader.ready`. |
+| `calcWorkgroups(x, y?, z?)` | `(x: number, y?: number, z?: number) => [number, number, number]` | Computes `[wx, wy, wz]` workgroup counts using `this.workgroupSize`. |
+| `setBinding(name, resource, opts?)` | `(name: string, resource: ShaderBindingResource, options?: { layoutIndex?: number; group?: string }) => void` | Replaces the GPU resource bound to `name` and rebuilds only affected `GPUBindGroup`s without recreating shader modules or pipelines. Validates resource kind, usage flags, and type compatibility. |
+| `swapBindings(nameA, nameB, opts?)` | `(nameA: string, nameB: string, options?: { layoutIndex?: number; group?: string }) => void` | Swaps the bound resources of two slots that appear in the same bind group and rebuilds affected `GPUBindGroup`s without recreating pipelines. |
+| `dispose()` / `destroy()` | `() => void` | Releases shader-owned resources (built-in uniform buffers, pipeline, and bind-group references). Does **not** dispose caller-owned bindings passed in `bindingLayouts`. Idempotent. |
+
+## Standalone Workgroup Helpers
+
+Three pure helpers are exported for sizing dispatches before constructing a `ComputeShader`:
+
+```typescript
+import {
+	calcWorkgroups,
+	dispatchSize,
+	normalizeWorkgroupSize,
+} from "simple-compute-shaders";
+
+calcWorkgroups(1024, 64);               // 16 (0 returns 0; validates integer inputs)
+dispatchSize(1024, [64, 1, 1]);         // [16, 1, 1]
+dispatchSize([1024, 512], [16, 16]);    // [64, 32, 1]
+normalizeWorkgroupSize();               // [1, 1, 1]
+normalizeWorkgroupSize(8);              // [8, 8, 8]
+normalizeWorkgroupSize([16, 16]);       // [16, 16, 1]
+```
+
+In `dispatchSize(elements, workgroupSize)`, a scalar `elements` value is treated as 1D (`[n, 1, 1]`), whereas a scalar `workgroupSize` applies uniformly to all three axes (`[n, n, n]`).
+
+## Buffer Binding Types & Injected WGSL
+
+Each `BindingDef` entry (`{ type, name, binding }`) in `bindingLayouts` injects a WGSL declaration at `@group(layoutIndex) @binding(entryIndex)`:
+
+| `BindingType` | Required Resource | Injected WGSL Declaration | Typical Use |
+|---|---|---|---|
+| `"storage"` | `StorageBuffer` | `@group(G) @binding(B) var<storage, read_write> name: T;` | Read/write compute state buffers. |
+| `"read-only-storage"` | `StorageBuffer` | `@group(G) @binding(B) var<storage, read> name: T;` | Read-only compute inputs, or binding compute output buffers inside a `RenderShader2d` fragment stage (as used by the Game of Life and RPS-9 examples). |
+| `"uniform"` | `UniformBuffer` | `@group(G) @binding(B) var<uniform> name: T;` | Small read-only parameters and configuration structs. |
+
+Texture and sampler slots use `"write-only-texture"`, `"read-only-texture"`, `"read-write-texture"`, or `"var"` (for sampled textures and `ShaderSampler`s). See [Textures, Samplers & Ping-Pong](textures-samplers-ping-pong.md) for details.
+
+## Named Bind Groups & Ping-Pong Patterns
+
+`ComputePassOptions` accepts `{ bindGroups?: Record<number, string> }`, selecting a named group from `bindingLayouts` per layout index.
+
+### Pattern A: Named-Group Ping-Pong (Game of Life Style)
+
+Define two named groups (`group1` and `group2`) in layout `0` with swapped `StorageBuffer`s, then alternate them on each step. A companion `RenderShader2d` can bind the active buffer with `type: "read-only-storage"`:
+
+```typescript
+import { ComputeShader, RenderShader2d, StorageBuffer } from "simple-compute-shaders";
+
+const stateA = new StorageBuffer({ dataType: "array<u32>", size: 1024 * 1024, canCopyDst: true });
+const stateB = new StorageBuffer({ dataType: "array<u32>", size: 1024 * 1024, canCopyDst: true });
+
+const stepShader = new ComputeShader({
+	code: stepWgsl,
+	workgroupCount: [64, 64],
+	workgroupSize: [16, 16, 1],
+	bindingLayouts: [
+		{
+			group1: [
+				{ type: "storage", name: "currentState", binding: stateA },
+				{ type: "storage", name: "nextState", binding: stateB },
+			],
+			group2: [
+				{ type: "storage", name: "currentState", binding: stateB },
+				{ type: "storage", name: "nextState", binding: stateA },
+			],
+		},
+	],
+});
+
+const renderShader = new RenderShader2d({
+	code: renderWgsl,
+	canvas,
+	bindingLayouts: [
+		{
+			group1: [{ type: "read-only-storage", name: "gridState", binding: stateB }],
+			group2: [{ type: "read-only-storage", name: "gridState", binding: stateA }],
+		},
+	],
+});
+
+let step = 0;
+function tick(): void {
+	const group = step % 2 === 0 ? "group1" : "group2";
+	stepShader.dispatch({ bindGroups: { 0: group } });
+	renderShader.pass({ bindGroups: { 0: group } });
+	step += 1;
+}
+```
+
+### Pattern B: In-Place Rebinding (`setBinding` / `swapBindings`)
+
+When you prefer a single `"default"` bind group without declaring alternate group maps, update bindings in place:
+
+```typescript
+// Swap two compatible slots in the same bind group without rebuilding the pipeline
+stepShader.swapBindings("currentState", "nextState");
+
+// Or replace a specific binding (optionally scoped to a layoutIndex and/or group)
+stepShader.setBinding("currentState", stateB, { layoutIndex: 0, group: "default" });
+```
+
+## Built-In Injected Uniforms
+
+When enabled (both are `true` by default), `Shader` appends a trailing bind-group layout containing:
+
+| Default WGSL Name | WGSL Type | Rename Prop | Behavior |
+|---|---|---|---|
+| `execution_count` | `u32` | `executionCountBufferName` | Starts at `0` on the first dispatch/pass and increments after each execution. |
+| `time` | `f32` | `timeBufferName` | `0.0` on the first run, then accumulated elapsed seconds between runs. |
+
+Do not re-declare `execution_count` or `time` in your WGSL source; disable either via `useExecutionCountBuffer: false` or `useTimeBuffer: false`.
+
+## WGSL-Plus Bindings
+
+If you compile WGSL with [WGSL-Plus](https://www.npmjs.com/package/wgsl-plus), list binding names with **quoted** `#binding` directives:
+
+```wgsl
+#binding "data"
+#binding "execution_count"
+```
+
+WGSL-Plus emits mapping comments in the compiled shader output:
+
+```wgsl
+//#!binding data _x0
+//#!binding execution_count _x1
+```
+
+`Shader` parses `//#!binding <originalName> <obfuscatedName>` lines automatically and injects `@group` / `@binding` declarations using the obfuscated identifier so your TypeScript `bindingLayouts` keep readable names.
+
+## Complete Runnable Example
+
+```typescript
+import { Shader, StorageBuffer, ComputeShader } from "simple-compute-shaders";
+
+await Shader.initialize();
+
+const elementCount = 2048;
+const dataBuffer = new StorageBuffer({
+	dataType: "array<f32>",
+	size: elementCount,
+	canCopyDst: true,
+	canCopySrc: true,
+});
+
+const compute = new ComputeShader({
+	code: `
+		@compute @workgroup_size(64)
+		fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
+			let i = global_id.x;
+			if (i >= COUNT) { return; }
+			data[i] = data[i] * 2.0;
+		}
+	`,
+	defines: { COUNT: `${elementCount}u` },
+	workgroupCount: [32, 1],
+	workgroupSize: [64, 1, 1],
+	label: "double-array",
+	bindingLayouts: [
+		{
+			default: [{ type: "storage", name: "data", binding: dataBuffer }],
+		},
+	],
+});
+
+await compute.ready;
+
+const input = new Float32Array(elementCount);
+for (let i = 0; i < elementCount; i++) {
+	input[i] = i;
+}
+
+dataBuffer.write(input);
+compute.dispatchFor(elementCount);
+
+const output = await dataBuffer.read();
+console.log(output[0], output[1], output[10]); // 0, 2, 20
+
+compute.dispose();
+dataBuffer.dispose();
+```
+
+## Next Steps
+
+- Learn about buffer types, WGSL `bool` mapping, and AoS struct serialization in [Buffers & Struct Serialization](buffers.md).
+- Chain compute and render passes into a single GPU submit in [Offscreen Render Targets & Compute-to-Render Chaining](offscreen-chaining.md).
+
+---
+
+<!-- Source: docs/buffers.md (Buffers & Struct Serialization) -->
+
+# Buffers & Struct Serialization
+
+`ShaderBuffer` is the abstract base class for typed WebGPU buffers with WGSL-aware byte sizing, alignment, struct serialization, and element-indexed CPU ↔ GPU transfers.
+
+## Buffer Classes
+
+| Class | Primary `GPUBufferUsage` | Typical Use |
+|---|---|---|
+| `StorageBuffer` | `GPUBufferUsage.STORAGE` | Large read/write (`"storage"`) or read-only (`"read-only-storage"`) compute and fragment buffers. |
+| `UniformBuffer` | `GPUBufferUsage.UNIFORM` | Small constant/parameter buffers (`"uniform"`). Automatically applies WGSL uniform address-space layout rules (`uniformLayout === true`). |
+| `IndirectBuffer` | `GPUBufferUsage.INDIRECT` | GPU-driven indirect dispatch or draw argument buffers. |
+
+All concrete buffer subclasses inherit `buffer`, `dataType`, `baseType`, `sizeBytes`, `sizeElements`, `uniformLayout`, `getUsageFlags()`, `write()`, `writeEncoded()`, `read()`, and `dispose()` / `destroy()` from `ShaderBuffer`.
+
+## `BufferProps` & `Usage` Flags
+
+| Property | Type | Description |
+|---|---|---|
+| `dataType` | `WgslPrimative \| WgslAtomic \| WgslVec \| WgslMatrix \| WgslArray \| WgslStruct` | WGSL store type for the buffer (see [Supported `dataType` Families](#supported-datatype-families)). |
+| `size` | `number` | Element count (not bytes). **Required** for `array<...>` types; **optional** (defaults to `1`) for `"struct"` (array-of-structs); omitted for scalars, vectors, matrices, and atomics. |
+| `structName` | `string` | Required when `dataType: "struct"`. Must match the WGSL `struct` name declared in your shader. |
+| `fields` | `StructField[]` | Required when `dataType: "struct"`. Each `StructField` has `{ name, dataType, offset?, structName?, fields? }`, supporting nested structs (optional `structName` defaults to `${parentStructName}_${field.name}`) and optional manual byte `offset` (`Math.max(alignedOffset, field.offset)`). |
+| `initialValue` | `ArrayLike<number>` | Optional initial contents uploaded at creation via `mappedAtCreation: true` (automatically serializes structs, matrices, `bool`, and padded arrays). |
+| `canCopyDst` | `boolean` | Adds `GPUBufferUsage.COPY_DST`. **Required** for `write()` and `writeEncoded()`. |
+| `canCopySrc` | `boolean` | Adds `GPUBufferUsage.COPY_SRC`. **Required** for `read()`. |
+| `canQueryResolve` | `boolean` | Adds `GPUBufferUsage.QUERY_RESOLVE` (for timestamp/query resolve targets). |
+
+## Supported `dataType` Families
+
+| Type Alias | Allowed Values | Notes |
+|---|---|---|
+| `WgslPrimative` | `"u32" \| "f32" \| "i32" \| "bool"` | 4-byte scalar types (`bool` is mapped to `u32` on the host; see below). |
+| `WgslAtomic` | `"atomic<u32>" \| "atomic<i32>"` | 4-byte atomic scalars. |
+| `WgslVec` | `` `vec${2 \| 3 \| 4}<${WgslPrimative}>` `` | 2-, 3-, or 4-component vectors. |
+| `WgslMatrix` | `` `mat${2 \| 3 \| 4}x${2 \| 3 \| 4}<${WgslPrimative}>` `` | Stored column-major; 2-row matrices use an 8-byte column stride, while 3-row and 4-row matrices use a 16-byte column stride. |
+| `WgslArray` | `` `array<${WgslPrimative \| WgslVec \| WgslMatrix \| WgslAtomic}>` `` | Requires `size` (element count). |
+| `WgslStruct` | `"struct"` | Requires `structName` and `fields`; optional `size` (defaults to `1`). |
+
+> **Note:** Textures and samplers are **not** buffer data types. Use `ShaderTexture` and `ShaderSampler` instead — see [Textures, Samplers & Ping-Pong](textures-samplers-ping-pong.md).
+
+## WGSL `bool` Host Mapping
+
+WGSL `bool` is **not** host-shareable in uniform or storage buffers. To keep TypeScript buffer descriptors ergonomic, `ShaderBuffer` maps `bool` (including `vecN<bool>`, `array<bool>`, and `bool` struct fields) to a 4-byte `u32` (`0` for falsy, `1` for truthy; `baseType === "uint"`) during JS ↔ GPU serialization and deserialization, and emits `u32` in the injected WGSL declaration.
+
+```typescript
+import { ComputeShader, StorageBuffer } from "simple-compute-shaders";
+
+const enabledFlags = new StorageBuffer({
+	dataType: "array<bool>",
+	size: 4,
+	initialValue: [1, 0, 1, 0],
+	canCopyDst: true,
+	canCopySrc: true,
+});
+
+const shader = new ComputeShader({
+	code: `
+		@compute @workgroup_size(4)
+		fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+			// Injected declaration: var<storage, read_write> flags: array<u32>;
+			let isActive = flags[id.x] != 0u;
+			flags[id.x] = select(1u, 0u, isActive);
+		}
+	`,
+	workgroupCount: [1, 1],
+	workgroupSize: [4, 1, 1],
+	bindingLayouts: [
+		{
+			default: [{ type: "storage", name: "flags", binding: enabledFlags }],
+		},
+	],
+});
+
+enabledFlags.write(new Uint32Array([1, 0, 1, 0]));
+shader.dispatch();
+const result = await enabledFlags.read(); // Uint32Array [0, 1, 0, 1]
+```
+
+## Struct Buffers
+
+Set `dataType: "struct"` with `structName`, `fields`, and optional `size` (for an array of structs) to serialize structured data automatically according to WGSL layout rules:
+
+```typescript
+import { StorageBuffer } from "simple-compute-shaders";
+
+const particles = new StorageBuffer({
+	dataType: "struct",
+	structName: "Particle",
+	size: 256,
+	fields: [
+		{ name: "position", dataType: "vec3<f32>" },
+		{ name: "velocity", dataType: "vec3<f32>" },
+	],
+	canCopyDst: true,
+	canCopySrc: true,
+});
+```
+
+Declare the matching struct in WGSL (the library injects `@group(...) @binding(...) var<storage, read_write> particles: array<Particle, 256>;` automatically):
+
+```wgsl
+struct Particle {
+	position: vec3<f32>,
+	velocity: vec3<f32>,
+}
+```
+
+### Automatic WGSL Alignment & Padding
+
+`ShaderBuffer` computes member offsets and struct strides automatically:
+
+| WGSL Type | Alignment (bytes) | Size (bytes) |
+|---|---|---|
+| `f32`, `u32`, `i32`, `bool`, `atomic<u32>`, `atomic<i32>` | `4` | `4` |
+| `vec2<T>` | `8` | `8` |
+| `vec3<T>` | `16` | `12` |
+| `vec4<T>` | `16` | `16` |
+| `matCx2<T>` | `8` | `C * 8` |
+| `matCx3<T>`, `matCx4<T>` | `16` | `C * 16` |
+| `struct` | `max(member alignments)` (min `16` in uniform buffers) | Rounded up to struct alignment |
+
+### Uniform Address-Space Padding
+
+In WGSL uniform buffers (`UniformBuffer`), struct alignment is at least 16 bytes and array element strides must be multiples of 16 bytes. Whenever a `UniformBuffer` struct or array requires extra padding or explicit `field.offset` overrides, `UniformBuffer` automatically emits companion prelude declarations before the injected binding:
+
+- Structs needing uniform padding emit a `<StructName>_scs_uniform` struct with `@size` / `@align` gap fields.
+- Uniform arrays whose element stride is not already a multiple of 16 bytes emit a `<elem>_scs_uniform_elem` wrapper struct with `@size(stride)`.
+
+### Flattened Host Arrays & Return Types
+
+- **Flattened layout**: Pass struct values to `initialValue`, `write()`, and `writeEncoded()` in field declaration order **without** manual padding slots. For `Particle` above (`vec3<f32>` + `vec3<f32>`), each particle is 6 tightly packed floats in JS even though its GPU stride is 32 bytes.
+- **Write validation**: `write()` and `writeEncoded()` check that `value.length` is an exact multiple of the number of scalar values per struct and throw an `Error` otherwise.
+- **`read()` return types**:
+  - `Float32Array` when all fields are `f32` or when the struct mixes numeric types (`baseType === "float" | "mixed"`).
+  - `Uint32Array` when all fields are `u32` / `bool` (`baseType === "uint"`).
+  - `Int32Array` when all fields are `i32` (`baseType === "int"`).
+
+## Reading and Writing
+
+```typescript
+// Synchronous CPU -> GPU upload (queue.writeBuffer). Offset is in elements (or struct indices).
+particles.write(new Float32Array([0, 1, 2, 0.1, 0.2, 0.3]), 0);
+
+// Encoder-ordered CPU -> GPU upload for multi-pass batches (copyBufferToBuffer).
+particles.writeEncoded(commandEncoder, new Float32Array([1, 2, 3, 0, 0, 0]), 0);
+
+// Asynchronous GPU -> CPU readback. Offset and length are in elements (default: remaining elements).
+const slice = await particles.read(0, 16);
+
+// Destroy primary GPUBuffer and any cached internal staging buffer (idempotent).
+particles.dispose(); // alias: particles.destroy()
+```
+
+### Key Transfer Rules
+
+- **`write(value, offset = 0)`**: Synchronous (`queue.writeBuffer`). `offset` is in **elements** (struct indices for struct buffers), not bytes. Requires `canCopyDst: true`.
+- **`writeEncoded(commandEncoder, value, offset = 0)`**: Stages data into an internal per-call copy buffer and records `commandEncoder.copyBufferToBuffer(...)`, ensuring multiple passes recorded into the same `GPUCommandEncoder` see distinct values instead of later `queue.writeBuffer` calls overwriting earlier passes. Requires `canCopyDst: true`. See [Offscreen Render Targets & Compute-to-Render Chaining](offscreen-chaining.md).
+- **`await read(offset = 0, length?)`**: Asynchronous. `offset` and `length` are in **elements** (omitting `length` reads all remaining elements from `offset`). Requires `canCopySrc: true`.
+- **Internal staging (no user `MAP_READ` / `MAP_WRITE`)**: `GPUBufferUsage.MAP_READ` and `GPUBufferUsage.MAP_WRITE` are not exposed on user buffers. `read()` copies through an internally managed reusable staging buffer (allocating a temporary staging buffer automatically if a concurrent `read()` is already in flight). There is no public staging-buffer API.
+- **`dispose()` / `destroy()`**: Destroys the underlying `GPUBuffer` and cached staging buffer and unsubscribes from device-lost notifications. Idempotent.
+
+---
+
+<!-- Source: docs/render-shaders-2d.md (2D Render Shaders) -->
+
+# 2D Render Shaders
+
+`RenderShader2d` wraps a WebGPU render pipeline (`GPURenderPipeline`) for fullscreen 2D fragment shaders, shader art, compute visualizations, and offscreen post-processing passes.
+
+## Fullscreen-Quad Architecture & Limitation
+
+`RenderShader2d` always draws an internal managed fullscreen quad (two triangles / 6 vertices with `topology: "triangle-list"`).
+
+> **Limitation:** Custom vertex buffers and arbitrary 3D/2D mesh pipelines are not supported. `RenderShader2d` is dedicated exclusively to fullscreen fragment pipelines.
+
+The built-in vertex shader provides two inputs to your fragment shader:
+
+- `@builtin(position) pos: vec4<f32>` — framebuffer pixel coordinates (`y` increases top-to-bottom).
+- `@location(0) fragPosition: vec4<f32>` — normalized `[0, 1]` coordinates computed from clip space as `0.5 * (position + vec4(1.0, 1.0, 1.0, 1.0))` (note that in WebGPU clip space `+Y` points upward, so `fragPosition.y` is `0.0` at the bottom and `1.0` at the top).
+
+## `RenderShader2dProps`
+
+At least one of `canvas`, `target`, or `targetFormat` **must** be provided.
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `code` | `string \| string[]` | *required* | WGSL fragment source (arrays joined with `"\n"`). Do **not** declare `@group` / `@binding` bindings or enabled built-in uniforms. |
+| `bindingLayouts` | `BindingGroupDef[]` | `[]` | Array of named bind-group maps (`Record<string, BindingDef[]>`), bound with `GPUShaderStage.FRAGMENT` visibility. |
+| `canvas` | `HTMLCanvasElement` | `undefined` | Onscreen target. Acquires the `"webgpu"` canvas context and configures it with `{ device: Shader.device, format, alphaMode: "premultiplied" }`. Optional when `target` or `targetFormat` is set. |
+| `target` | `ShaderTexture` | `undefined` | Default offscreen render target (caller-owned; never disposed by the shader). Must have `canRenderAttachment: true`, `sampleCount === 1`, `width >= 1`, `height >= 1`, and a `"2d"` or `"2d-array"` view dimension. |
+| `targetFormat` | `GPUTextureFormat` | inferred | Explicit pipeline color-target format for offscreen-only shaders when supplying `target` per pass. |
+| `blend` | `BlendPreset \| GPUBlendState` | `undefined` | Color-target blend configuration. `"none"` or `undefined` leaves blending disabled. |
+| `writeMask` | `GPUColorWriteFlags` | `undefined` | Optional channel write mask (for example `GPUColorWrite.ALL`). |
+| `vertexEntryPoint` | `string` | `"main"` | Entry point name for the built-in fullscreen-quad vertex shader (valid WGSL identifier; auto-renames the internal vertex output struct if set to `"VertexOutput"`). |
+| `fragmentEntryPoint` | `string` | `"main"` | WGSL fragment entry point name (valid WGSL identifier). |
+| `sizeBufferStyle` | `"floats" \| "vector" \| "none"` | `"floats"` | Controls injected target-size uniforms (see below). |
+| `canvasWidthName` / `canvasHeightName` | `string` | `"canvas_width"` / `"canvas_height"` | Rename injected `f32` size uniforms when `sizeBufferStyle` is `"floats"`. |
+| `canvasSizeName` | `string` | `"canvas_size"` | Rename injected `vec2<f32>` size uniform when `sizeBufferStyle` is `"vector"`. |
+| `defines` | `Record<string, ShaderDefineValue>` | `undefined` | WGSL `const` declarations injected into the prelude before bindings. |
+| `constants` | `Record<string, number>` | `undefined` | Pipeline-overridable constants forwarded to `fragment.constants`. |
+| `useExecutionCountBuffer` / `executionCountBufferName` | `boolean` / `string` | `true` / `"execution_count"` | Built-in `u32` pass counter uniform. |
+| `useTimeBuffer` / `timeBufferName` | `boolean` / `string` | `true` / `"time"` | Built-in `f32` elapsed-seconds uniform. |
+| `label` | `string` | `"RenderShader2d"` | GPU debug label applied to vertex/fragment modules, pipeline, layouts, and bind groups. |
+
+### Target & Format Consistency Rules
+
+- If both `target` and `targetFormat` are supplied, `targetFormat` must match `target.format`.
+- If `canvas` is combined with `target` or `targetFormat`, the resolved format must equal `Shader.presentationFormat` (otherwise construction throws).
+- Size uniforms automatically track the active `canvas.width` / `canvas.height` when drawing onscreen, or the active offscreen target's resolved mip extent (`target.getMipExtent(mipLevel)` — including mip metadata attached to views from `ShaderTexture.createRenderView()`).
+
+## Blend Presets & `resolveBlendState`
+
+`blend` accepts any `BlendPreset` string or a raw WebGPU `GPUBlendState`:
+
+| `BlendPreset` | Color (`srcFactor` / `dstFactor` / `operation`) | Alpha (`srcFactor` / `dstFactor` / `operation`) |
+|---|---|---|
+| `"none"` | Blending disabled (`undefined`) | Blending disabled (`undefined`) |
+| `"alpha"` | `"src-alpha"` / `"one-minus-src-alpha"` / `"add"` | `"one"` / `"one-minus-src-alpha"` / `"add"` |
+| `"additive"` | `"src-alpha"` / `"one"` / `"add"` | `"one"` / `"one"` / `"add"` |
+| `"multiply"` | `"dst"` / `"zero"` / `"add"` | `"dst-alpha"` / `"zero"` / `"add"` |
+| `"premultiplied-alpha"` | `"one"` / `"one-minus-src-alpha"` / `"add"` | `"one"` / `"one-minus-src-alpha"` / `"add"` |
+
+You can also inspect or reuse a resolved blend state directly with `resolveBlendState(blend?: GPUBlendState | BlendPreset): GPUBlendState | undefined` (throws on unknown preset strings).
+
+## Instance Properties & Methods
+
+| Member | Signature / Type | Description |
+|---|---|---|
+| `targetFormat` | `GPUTextureFormat` | Resolved color-target format for the pipeline. |
+| `defaultTarget` | `ShaderTexture \| undefined` | Current default offscreen target from constructor `target` or `setTarget()`. |
+| `ready` | `Promise<void>` | Settles after vertex/fragment module compilation and pipeline validation succeed. Must be awaited before `encodePass()`. |
+| `pass(opts?)` | `(opts?: RenderPassOptions) => void` | Records and immediately submits one fullscreen render pass. |
+| `encodePass(encoder, opts?)` | `(commandEncoder: GPUCommandEncoder, opts?: RenderPassOptions) => void` | Records a render pass into `commandEncoder` without submitting. Requires `await render.ready`. Updates built-in size, time, and execution-count uniforms via `writeEncoded()` so multiple encodes in one batch keep distinct values. |
+| `setTarget(target)` | `(target: ShaderTexture \| null \| undefined) => void` | Sets or clears `defaultTarget` (validates `canRenderAttachment`, format match, `sampleCount === 1`, dimensions, and view dimension). Caller-owned — never disposed by the shader. |
+| `setBinding(...)` / `swapBindings(...)` | inherited from `Shader` | Rebinds resources and rebuilds affected `GPUBindGroup`s without recreating the render pipeline. |
+| `dispose()` / `destroy()` | `() => void` | Destroys internal size/time/count uniform buffers and the fullscreen-quad vertex buffer, and clears pipeline/bind-group references. Does **not** dispose caller-owned bindings or `defaultTarget`. Idempotent. |
+
+## `RenderPassOptions`
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `bindGroups` | `Record<number, string>` | `undefined` | Selects a named bind group per layout index. |
+| `target` | `ShaderTexture` | `defaultTarget` → `canvas` | Per-pass offscreen render target override. Throws if no `target`, `defaultTarget`, or `canvas` is available. |
+| `clearValue` | `GPUColor` | `{ r: 0, g: 0, b: 0, a: 1 }` | Clear color used when `loadOp` is `"clear"`. |
+| `clearColor` | `GPUColor` | `undefined` | Alias for `clearValue` (`clearValue` takes precedence if both are provided). |
+| `loadOp` | `GPULoadOp` | `"clear"` | Color-attachment load operation. Use `"load"` to composite over existing target contents (for example with blending). |
+| `storeOp` | `GPUStoreOp` | `"store"` | Color-attachment store operation. |
+| `view` | `GPUTextureView` | auto-resolved | Explicit color-attachment view. Views created via `ShaderTexture.createRenderView()` carry mip metadata and must belong to the selected pass target (otherwise throws). Raw external views default `mipLevel` to `0` for size uniforms unless `mipLevel` is passed. |
+| `mipLevel` | `number` | `0` (or `createRenderView` mip) | Mip level used for size uniforms and auto-created render views. Must be an integer in `[0, target.mipLevelCount - 1]` and must match `createRenderView` metadata when both are provided. |
+| `baseArrayLayer` | `number` | `0` | Base array layer for auto-created render views (ignored when `view` is set). |
+
+## Examples
+
+### Onscreen Animated Canvas
+
+```typescript
+import { Shader, UniformBuffer, RenderShader2d } from "simple-compute-shaders";
+
+await Shader.initialize();
+
+const canvas = document.getElementById("myCanvas") as HTMLCanvasElement;
+const tint = new UniformBuffer({
+	dataType: "vec4<f32>",
+	canCopyDst: true,
+	initialValue: [1, 0.4, 0.6, 1],
+});
+
+const render = new RenderShader2d({
+	code: `
+		@fragment
+		fn main(@location(0) fragPosition: vec4<f32>) -> @location(0) vec4<f32> {
+			let aspect = canvas_size.x / max(canvas_size.y, 1.0);
+			let wave = 0.5 + 0.5 * sin(fragPosition.x * aspect * 6.2831 + time * 2.0);
+			return vec4<f32>(tint.rgb * wave, 1.0);
+		}
+	`,
+	canvas,
+	sizeBufferStyle: "vector", // injects canvas_size: vec2<f32>
+	bindingLayouts: [
+		{
+			default: [{ type: "uniform", name: "tint", binding: tint }],
+		},
+	],
+});
+
+await render.ready;
+
+function frame(): void {
+	const t = performance.now() / 1000;
+	tint.write(
+		new Float32Array([
+			0.5 + 0.5 * Math.sin(t),
+			0.5 + 0.5 * Math.sin(t + 2.094),
+			0.5 + 0.5 * Math.sin(t + 4.188),
+			1.0,
+		])
+	);
+	render.pass();
+	requestAnimationFrame(frame);
+}
+
+requestAnimationFrame(frame);
+```
+
+### Offscreen Render Target with Alpha Blending
+
+```typescript
+import { ShaderTexture, RenderShader2d } from "simple-compute-shaders";
+
+const offscreenTex = new ShaderTexture({
+	dataType: "texture_2d<f32>",
+	width: 512,
+	height: 512,
+	format: "rgba8unorm",
+	canRenderAttachment: true,
+});
+
+const overlayPass = new RenderShader2d({
+	code: `
+		@fragment
+		fn main(@location(0) fragPosition: vec4<f32>) -> @location(0) vec4<f32> {
+			return vec4<f32>(fragPosition.xy, 0.5, 0.35);
+		}
+	`,
+	target: offscreenTex,
+	blend: "alpha",
+	bindingLayouts: [],
+});
+
+await overlayPass.ready;
+
+// Preserve existing offscreen pixels and alpha-composite the new layer on top
+overlayPass.pass({ loadOp: "load" });
+```
+
+For full multi-pass compute-to-render pipelines and sampling offscreen targets onto the canvas, see [Textures, Samplers & Ping-Pong](textures-samplers-ping-pong.md) and [Offscreen Render Targets & Compute-to-Render Chaining](offscreen-chaining.md).
+
+---
+
+<!-- Source: docs/textures-samplers-ping-pong.md (Textures, Samplers & Ping-Pong) -->
+
+# Textures, Samplers & Ping-Pong
+
+WebGPU textures and samplers are first-class resources in `simple-compute-shaders`, modeled by `ShaderTexture`, `ShaderSampler`, and `PingPongTexturePair` rather than buffer classes.
+
+## `ShaderTexture`
+
+`ShaderTexture` wraps a `GPUTexture` and manages sampled (`texture_*`), storage (`texture_storage_*`), and render-attachment views. Creating a `ShaderTexture` requires `Shader.isInitialized === true`.
+
+### `TextureProps`
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `dataType` | `WgslTexture` | *required* | WGSL texture type injected into shader bindings: sampled (`texture_1d`, `texture_2d`, `texture_2d_array`, `texture_3d`, `texture_cube`, `texture_cube_array`, `texture_multisampled_2d` of `<f32 \| i32 \| u32>`, `texture_depth_*`, `texture_external`) or storage (`texture_storage_1d/2d/2d_array/3d<WgslStorageFormat, read \| write \| read_write>`). |
+| `width` | `number` | *required* | Texture width in texels (finite positive integer). |
+| `height` | `number` | *required* | Texture height in texels (finite positive integer). |
+| `depthOrArrayLayers` | `number` | `1` | Depth (for `"3d"`) or array layer count (finite positive integer). |
+| `format` | `GPUTextureFormat` | inferred for storage | GPU texture format. **Required** for sampled textures; inferred from the storage `dataType` when omitted. |
+| `dimension` | `GPUTextureDimension` | `"2d"` | Underlying `GPUTexture` dimension (`"1d"`, `"2d"`, or `"3d"`). |
+| `mipLevelCount` | `number` | `1` | Number of mip levels allocated on the texture. |
+| `sampleCount` | `number` | `1` | MSAA sample count. Values `> 1` or `texture_*multisampled_2d` automatically add `GPUTextureUsage.RENDER_ATTACHMENT`. |
+| `label` | `string` | `undefined` | GPU debug label applied to the `GPUTexture` and derived views (`${label}:sampled`, `${label}:storage`, `${label}:render`). |
+| `canCopySrc` | `boolean` | `false` | Adds `GPUTextureUsage.COPY_SRC`. |
+| `canCopyDst` | `boolean` | `false` | Adds `GPUTextureUsage.COPY_DST` (required for `write()`). |
+| `canRenderAttachment` | `boolean` | `false` | Adds `GPUTextureUsage.RENDER_ATTACHMENT` (required when using the texture as an offscreen `RenderShader2d` color target). |
+| `gpuTexture` | `GPUTexture` | `undefined` | Optional caller-owned `GPUTexture`. Validates required `GPUTextureUsage` flags at construction, creates views, and is **never** destroyed by `dispose()`. |
+| `storageAccess` | `StorageTextureAccess` | `undefined` | Dual-usage option (`"read" \| "write" \| "read_write"`) on a **sampled-primary** texture. Adds `STORAGE_BINDING` and creates a 1-mip `storageView`. Throws on storage-primary or cube/cube-array textures. |
+| `sampledAs` | `WgslTexture` | `undefined` | Dual-usage option on a **storage-primary** texture (for example `"texture_2d<f32>"`). Adds `TEXTURE_BINDING` and creates a `sampledView`. Throws on sampled-primary textures. |
+
+> Specify **at most one** of `storageAccess` or `sampledAs` when creating a dual-usage texture — combining both throws.
+
+Supported `WgslStorageFormat` values for storage textures:
+
+`rgba8unorm`, `rgba8snorm`, `rgba8uint`, `rgba8sint`, `rgba16uint`, `rgba16sint`, `rgba16float`, `rgba32uint`, `rgba32sint`, `rgba32float`.
+
+### Properties, Views & Methods
+
+| Member | Type / Signature | Description |
+|---|---|---|
+| `texture` | `GPUTexture \| null` | Underlying WebGPU texture (`null` after `dispose()`). |
+| `view` | `GPUTextureView \| null` | Canonical view: `storageView` for storage-only textures, `sampledView ?? storageView` otherwise. |
+| `sampledView` | `GPUTextureView \| null` | Sampled (`texture_*`) view across configured mips/layers. |
+| `storageView` | `GPUTextureView \| null` | 1-mip (`baseMipLevel: 0, mipLevelCount: 1`) storage (`texture_storage_*`) view; `null` for sampled-only textures. |
+| `format`, `width`, `height`, `depthOrArrayLayers`, `dimension`, `mipLevelCount`, `sampleCount`, `baseType`, `label` | instance fields | Resolved texture metadata (`baseType` is `"float" \| "int" \| "uint" \| "mixed"`). |
+| `write(data, options?)` | `(data: ArrayBufferView, options?: { x?, y?, z?, width?, height?, depthOrArrayLayers?, mipLevel? }) => void` | Uploads tightly packed texel data via `queue.writeTexture`. Requires `canCopyDst: true`. Validates `mipLevel` and origin+size bounds against `getMipExtent(mipLevel)` and automatically pads `bytesPerRow` to WebGPU's 256-byte alignment when needed. |
+| `createRenderView(options?)` | `(options?: { mipLevel?: number; baseArrayLayer?: number; arrayLayerCount?: number }) => GPUTextureView` | Creates a 1-mip render-attachment view and records internal `ShaderTextureRenderViewMeta` (`{ mipLevel, baseArrayLayer, texture }`) so `RenderShader2d` derives size uniforms automatically. |
+| `ShaderTexture.getRenderViewMeta(view)` | `(view: GPUTextureView) => ShaderTextureRenderViewMeta \| undefined` | Static lookup returning mip/layer metadata for views created by `createRenderView()`, or `undefined` for external views. |
+| `getMipExtent(mipLevel)` | `(mipLevel: number) => { width: number; height: number; depthOrArrayLayers: number }` | Halves `width`/`height` (and `depthOrArrayLayers` for `"3d"` textures) per level clamped to `>= 1`; array/cube layer counts remain constant. |
+| Role & layout helpers | `isStorageTexture()`, `supportsSampledBinding()`, `supportsStorageBinding()`, `isMultisampled()`, `getStorageAccess()`, `getSampleType()`, `getViewDimension(role?)`, `getUsageFlags()`, `assertCompatibleWithRole(role)` | Inspect or validate texture capabilities and bind-group layout compatibility. |
+| `dispose()` / `destroy()` | `() => void` | Destroys an owned `GPUTexture` (never a caller-owned `gpuTexture`), clears view references, and unsubscribes from device-lost. Idempotent. |
+
+### Sample-Type Inference & 32-Bit Float Formats
+
+`getSampleType()` infers the WebGPU `GPUTextureSampleType` from the texture format and component type (`"depth"` for depth formats, `"sint"` for `i32`, `"uint"` for `u32`, `"float"` for filterable float formats). Note that `r32float`, `rg32float`, and `rgba32float` resolve to `"unfilterable-float"`, so pairing them with a sampler requires `new ShaderSampler({ bindingType: "non-filtering" })` (with nearest filtering).
+
+## Texture & Sampler Binding Types
+
+In `bindingLayouts`, choose the `BindingType` matching the slot role:
+
+| `BindingType` | Resource | Texture Role / View | Injected WGSL Declaration |
+|---|---|---|---|
+| `"write-only-texture"` | `ShaderTexture` (storage-capable) | `"storage"` (`storageView`) | `@group(G) @binding(B) var name: texture_storage_...;` |
+| `"read-only-texture"` | `ShaderTexture` (storage-capable) | `"storage"` (`storageView`) | `@group(G) @binding(B) var name: texture_storage_...;` |
+| `"read-write-texture"` | `ShaderTexture` (storage-capable) | `"storage"` (`storageView`) | `@group(G) @binding(B) var name: texture_storage_...;` |
+| `"var"` | `ShaderTexture` (sampled-capable) | `"sampled"` (`sampledView`) | `@group(G) @binding(B) var name: texture_...;` |
+| `"var"` | `ShaderSampler` | sampler | `@group(G) @binding(B) var name: sampler;` (or `sampler_comparison`) |
+
+## `ShaderSampler`
+
+`ShaderSampler` wraps a `GPUSampler` for regular filtering, non-filtering, or comparison sampling. Always bind samplers with `type: "var"` in `bindingLayouts`. Creating a `ShaderSampler` requires `Shader.isInitialized === true`.
+
+### `SamplerProps`
+
+`new ShaderSampler(props?: SamplerProps)` defaults to `{}`:
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `addressModeU` / `addressModeV` / `addressModeW` | `GPUAddressMode` | WebGPU default (`"clamp-to-edge"`) | Addressing mode per axis (`"clamp-to-edge"`, `"repeat"`, `"mirror-repeat"`). |
+| `magFilter` / `minFilter` | `GPUFilterMode` | WebGPU default (`"nearest"`) | Magnification and minification filter modes (`"nearest"` or `"linear"`). |
+| `mipmapFilter` | `GPUMipmapFilterMode` | WebGPU default (`"nearest"`) | Mipmap filter mode (`"nearest"` or `"linear"`). |
+| `lodMinClamp` / `lodMaxClamp` | `number` | `0` / `32` | Level-of-detail clamp range. Validated so `0 <= lodMinClamp <= lodMaxClamp`. |
+| `compare` | `GPUCompareFunction` | `undefined` | Comparison function for depth/shadow samplers. Setting `compare` infers `bindingType: "comparison"` and `dataType: "sampler_comparison"`. |
+| `maxAnisotropy` | `number` | `undefined` (WebGPU `1`) | Anisotropic filtering level (`>= 1`). Values `> 1` require `magFilter`, `minFilter`, and `mipmapFilter` to all be `"linear"`. |
+| `bindingType` | `GPUSamplerBindingType` | inferred (`"filtering"` or `"comparison"`) | Bind-group layout sampler type: `"filtering"`, `"non-filtering"`, or `"comparison"`. `"non-filtering"` is incompatible with `"linear"` filter modes; `"comparison"` requires `compare`. |
+| `dataType` | `WgslSampler` | inferred (`"sampler"` or `"sampler_comparison"`) | Injected WGSL sampler type. `"sampler_comparison"` requires `compare`; `"sampler"` is incompatible with comparison samplers. |
+| `gpuSampler` | `GPUSampler` | `undefined` | Optional caller-owned `GPUSampler` (skips `device.createSampler()`). |
+| `label` | `string` | `undefined` | GPU debug label passed to `device.createSampler()`. |
+
+### `ShaderSampler` Methods
+
+- `getSamplerBindingType(): GPUSamplerBindingType` — returns the resolved `"filtering" | "non-filtering" | "comparison"` layout binding type.
+- `dispose()` / `destroy(): void` — clears this wrapper's `sampler` reference and unsubscribes from device-lost. Idempotent (`GPUSampler` has no native destroy API, so caller-owned `gpuSampler` handles remain untouched).
+
+## `PingPongTexturePair`
+
+`PingPongTexturePair` manages an A/B pair of dual-usage `ShaderTexture`s (each created with both `TEXTURE_BINDING` and `STORAGE_BINDING`) for iterative compute simulations and multi-pass image filters.
+
+### `PingPongTexturePairProps`
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `format` | `GPUTextureFormat` | *required* | Shared texture format for both textures. |
+| `width` | `number` | *required* | Texture width in texels. |
+| `height` | `number` | *required* | Texture height in texels. |
+| `depthOrArrayLayers` | `number` | `1` | Depth or array layer count. |
+| `dimension` | `GPUTextureDimension` | `"2d"` | Underlying texture dimension. |
+| `mipLevelCount` | `number` | `1` | Number of mip levels. |
+| `label` | `string` | `undefined` | Base label; internal textures are labeled `${label}:a` and `${label}:b`. |
+| `canCopySrc` / `canCopyDst` | `boolean` | `false` | Optional copy usage flags forwarded to both textures. |
+| `storageAccess` | `StorageTextureAccess` | `"write"` | Storage access mode used when bound as a storage texture (`"read" \| "write" \| "read_write"`). |
+| `sampledAs` | `WgslTexture` | `"texture_2d<f32>"` | Sampled WGSL texture type used when bound with `type: "var"`. |
+
+### Properties & Methods
+
+| Member | Type / Signature | Description |
+|---|---|---|
+| `a` / `b` | `readonly ShaderTexture` | The two underlying dual-usage textures. |
+| `read` | `ShaderTexture` (getter) | Texture currently assigned to the sampled / read role (`a` initially, `b` after an odd number of `swap()` calls). |
+| `write` | `ShaderTexture` (getter) | Texture currently assigned to the storage / write role (`b` initially, `a` after an odd number of `swap()` calls). |
+| `swap()` | `() => void` | Flips which texture is `read` vs. `write` without modifying any shader. |
+| `bind(shader, readName, writeName)` | `(shader: Shader, readName: string, writeName: string) => void` | Updates `readName` and `writeName` via `shader.setBinding()`, rebuilding bind groups without recreating pipelines. |
+| `swapAndBind(shader, readName, writeName)` | `(shader: Shader, readName: string, writeName: string) => void` | Calls `swap()` followed by `bind(shader, readName, writeName)`. |
+| `dispose()` / `destroy()` | `() => void` | Disposes both owned textures (`a` and `b`). Idempotent. |
+
+## Complete Ping-Pong Compute Loop Example
+
+```typescript
+import {
+	Shader,
+	PingPongTexturePair,
+	ShaderSampler,
+	ComputeShader,
+	dispatchSize,
+} from "simple-compute-shaders";
+
+await Shader.initialize();
+
+const width = 512;
+const height = 512;
+
+const pair = new PingPongTexturePair({
+	format: "rgba8unorm",
+	width,
+	height,
+	canCopyDst: true,
+	label: "blur-field",
+});
+
+// Seed the initial read texture with RGBA texels
+const seed = new Uint8Array(width * height * 4);
+for (let i = 0; i < width * height; i++) {
+	seed[i * 4 + 0] = (i % width) & 0xff;
+	seed[i * 4 + 1] = Math.floor(i / width) & 0xff;
+	seed[i * 4 + 2] = 128;
+	seed[i * 4 + 3] = 255;
+}
+pair.read.write(seed);
+
+const linearSampler = new ShaderSampler({
+	magFilter: "linear",
+	minFilter: "linear",
+	addressModeU: "clamp-to-edge",
+	addressModeV: "clamp-to-edge",
+	label: "blur-sampler",
+});
+
+const blurStep = new ComputeShader({
+	code: `
+		@compute @workgroup_size(16, 16)
+		fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+			let dims = textureDimensions(dst);
+			if (gid.x >= dims.x || gid.y >= dims.y) { return; }
+
+			let uv = (vec2<f32>(gid.xy) + 0.5) / vec2<f32>(dims);
+			let texel = 1.0 / vec2<f32>(dims);
+
+			let c = textureSampleLevel(src, linearSampler, uv, 0.0);
+			let l = textureSampleLevel(src, linearSampler, uv - vec2<f32>(texel.x, 0.0), 0.0);
+			let r = textureSampleLevel(src, linearSampler, uv + vec2<f32>(texel.x, 0.0), 0.0);
+			let u = textureSampleLevel(src, linearSampler, uv - vec2<f32>(0.0, texel.y), 0.0);
+			let d = textureSampleLevel(src, linearSampler, uv + vec2<f32>(0.0, texel.y), 0.0);
+
+			let avg = (c * 4.0 + l + r + u + d) / 8.0;
+			textureStore(dst, vec2<i32>(gid.xy), avg);
+		}
+	`,
+	workgroupCount: dispatchSize([width, height], [16, 16]),
+	workgroupSize: [16, 16, 1],
+	label: "blur-step",
+	bindingLayouts: [
+		{
+			default: [
+				{ type: "var", name: "src", binding: pair.read },
+				{ type: "var", name: "linearSampler", binding: linearSampler },
+				{ type: "write-only-texture", name: "dst", binding: pair.write },
+			],
+		},
+	],
+});
+
+await blurStep.ready;
+
+for (let iteration = 0; iteration < 8; iteration++) {
+	blurStep.dispatchFor(width, height);
+	pair.swapAndBind(blurStep, "src", "dst");
+}
+
+// After the loop, `pair.read` holds the latest blurred result.
+blurStep.dispose();
+linearSampler.dispose();
+pair.dispose();
+```
+
+## Next Steps
+
+- Chain compute passes and offscreen render targets into a single GPU submit in [Offscreen Render Targets & Compute-to-Render Chaining](offscreen-chaining.md).
+- Inspect compilation errors, validation scopes, and debug labels in [Error Diagnostics & Labels](error-diagnostics.md).
+
+---
+
+<!-- Source: docs/offscreen-chaining.md (Offscreen Render Targets & Compute-to-Render Chaining) -->
+
+# Offscreen Render Targets & Compute-to-Render Chaining
+
+Instead of submitting a separate command buffer for every `dispatch()` or `pass()`, `simple-compute-shaders` lets you encode multiple compute passes, offscreen render passes, and buffer updates into a single `GPUCommandEncoder` and submit them together with zero CPU readback.
+
+## Prerequisite: Always `await shader.ready` Before Encoding
+
+Calling `compute.encodePass()`, `compute.encodePassFor()`, or `render.encodePass()` before `shader.ready` settles throws synchronously:
+
+```plaintext
+Shader is not ready. Await shader.ready before encoding passes.
+```
+
+Always await `ready` on every shader participating in a recorded batch before calling any `encodePass*` method.
+
+## Zero-Copy Compute-to-Render Chaining (`submitPasses`)
+
+`submitPasses(record)` creates one `GPUCommandEncoder`, runs your recording callback, submits the finished command buffer via `Shader.device.queue.submit([encoder.finish()])`, and automatically releases any staging buffers retained during encoding in a `finally` block:
+
+```typescript
+import { submitPasses } from "simple-compute-shaders";
+
+await compute.ready;
+await render.ready;
+
+submitPasses((encoder) => {
+	compute.encodePass(encoder);
+	render.encodePass(encoder, { loadOp: "load" });
+});
+```
+
+Both `compute.encodePass(encoder, opts?)`, `compute.encodePassFor(encoder, x, y?, z?, opts?)`, and `render.encodePass(encoder, opts?)` accept the same pass options (`bindGroups`, `target`, `loadOp`, `clearValue`, etc.) as `dispatch()` / `pass()`.
+
+## Low-Level Recording (`recordPasses` & `releasePassRecording`)
+
+When you need to append custom WebGPU commands (`copyTextureToBuffer`, raw render/compute passes, or timestamp query resolves) before submitting, use `recordPasses()` and `releasePassRecording()`:
+
+```typescript
+import {
+	Shader,
+	recordPasses,
+	releasePassRecording,
+} from "simple-compute-shaders";
+
+await compute.ready;
+await render.ready;
+
+const encoder = recordPasses((enc) => {
+	compute.encodePass(enc);
+	render.encodePass(enc);
+});
+
+try {
+	// Append any custom WebGPU encoder commands here before finish()
+	const commandBuffer = encoder.finish();
+	Shader.device.queue.submit([commandBuffer]);
+} finally {
+	// Always release staging buffers retained during encodePass / writeEncoded
+	releasePassRecording(encoder);
+}
+```
+
+- `recordPasses(record)` returns an **unfinished** `GPUCommandEncoder` without calling `finish()` or `queue.submit()`.
+- Always call `releasePassRecording(encoder)` in `finally` after submitting (or if an error occurs before submit) to destroy any internal staging buffers retained during recording. Calling `releasePassRecording` more than once on the same encoder is safe.
+
+## `ShaderCommandBatch` (Owned vs. Wrapped Encoders)
+
+`ShaderCommandBatch` provides an object wrapper around the same recording and staging-cleanup lifecycle in two modes:
+
+| Construction | `ownsEncoder` | Lifecycle |
+|---|---|---|
+| `new ShaderCommandBatch()` | `true` | Creates and owns a `GPUCommandEncoder` on `Shader.device`. Record via `batch.encoder`, then call `batch.submit()` once (which finishes, submits, and calls `batch.release()`). Submitting twice or after `Shader.device` changes throws. |
+| `ShaderCommandBatch.run(fn)` | `true` | Static convenience helper: creates a batch, runs `fn(batch)`, and calls `batch.submit()`. If `fn` throws, calls `batch.release()` and rethrows. |
+| `new ShaderCommandBatch(existingEncoder)` | `false` | Wraps a caller-owned `GPUCommandEncoder`. Calling `batch.submit()` throws — finish and submit `existingEncoder` yourself, then call `batch.release()`. |
+
+```typescript
+import { ShaderCommandBatch } from "simple-compute-shaders";
+
+// Owned-encoder static helper
+ShaderCommandBatch.run((batch) => {
+	compute.encodePass(batch.encoder);
+	render.encodePass(batch.encoder);
+});
+
+// Wrapping an external encoder from another engine
+const externalEncoder = Shader.device.createCommandEncoder();
+const batch = new ShaderCommandBatch(externalEncoder);
+try {
+	compute.encodePass(batch.encoder);
+	render.encodePass(batch.encoder);
+	Shader.device.queue.submit([externalEncoder.finish()]);
+} finally {
+	batch.release();
+}
+```
+
+## Encoder-Ordered Buffer Updates (`writeEncoded`)
+
+`buffer.write(data)` calls `queue.writeBuffer()`, which executes **before** the next submitted command buffer. If you call `buffer.write()` twice while recording multiple passes into one encoder, the second write overwrites the first before either pass runs on the GPU.
+
+Use `buffer.writeEncoded(encoder, data, offset?)` (requires `canCopyDst: true`) to stage each update and emit `copyBufferToBuffer` in exact command order:
+
+```typescript
+submitPasses((encoder) => {
+	params.writeEncoded(encoder, new Float32Array([1.0, 0.0]));
+	compute.encodePass(encoder);
+
+	params.writeEncoded(encoder, new Float32Array([0.0, 1.0]));
+	compute.encodePass(encoder);
+});
+```
+
+Built-in `time`, `execution_count`, and render size uniforms are automatically updated via `writeEncoded()` inside `ComputeShader.encodePass()` / `encodePassFor()` and `RenderShader2d.encodePass()`, so repeated encodes of the same shader within one submission see distinct time and counter values.
+
+## Offscreen Render Targets & Multi-Pass Post-Processing
+
+`RenderShader2d` supports three target configurations (see [2D Render Shaders](render-shaders-2d.md) for all `RenderShader2dProps` and `RenderPassOptions`):
+
+- **Fixed offscreen target**: `new RenderShader2d({ target: offscreenTex, ... })` sets `defaultTarget` and infers `targetFormat` from `target.format`.
+- **Format-only offscreen pipeline**: `new RenderShader2d({ targetFormat: "rgba8unorm", ... })` creates a reusable pipeline with no default target; supply a target later via `render.setTarget(tex)` or per pass via `render.pass({ target: tex, mipLevel, baseArrayLayer, view, loadOp, storeOp, clearValue })`.
+- **Specific mip levels or array layers**: create a 1-mip view with `const mipView = tex.createRenderView({ mipLevel: 1, baseArrayLayer: 0 })` and pass `{ target: tex, view: mipView }`. Size uniforms automatically track `tex.getMipExtent(1)`.
+
+### Two-Pass Offscreen-to-Canvas Post-Processing Example
+
+Pass 1 renders a procedural pattern into an offscreen `ShaderTexture` (`canRenderAttachment: true`). Pass 2 samples that texture via `type: "var"` + `ShaderSampler` and applies a vignette onto the canvas — all in one `submitPasses()` call:
+
+```typescript
+import {
+	Shader,
+	ShaderTexture,
+	ShaderSampler,
+	RenderShader2d,
+	submitPasses,
+} from "simple-compute-shaders";
+
+await Shader.initialize();
+
+const canvas = document.getElementById("myCanvas") as HTMLCanvasElement;
+
+const offscreen = new ShaderTexture({
+	dataType: "texture_2d<f32>",
+	width: canvas.width,
+	height: canvas.height,
+	format: "rgba8unorm",
+	canRenderAttachment: true,
+	label: "scene-color",
+});
+
+const sampler = new ShaderSampler({
+	magFilter: "linear",
+	minFilter: "linear",
+	addressModeU: "clamp-to-edge",
+	addressModeV: "clamp-to-edge",
+	label: "scene-sampler",
+});
+
+const scenePass = new RenderShader2d({
+	code: `
+		@fragment
+		fn main(@location(0) fragPosition: vec4<f32>) -> @location(0) vec4<f32> {
+			let wave = 0.5 + 0.5 * sin(fragPosition.x * 12.0 + time * 2.0);
+			return vec4<f32>(fragPosition.x, fragPosition.y, wave, 1.0);
+		}
+	`,
+	target: offscreen,
+	label: "scene-pass",
+	bindingLayouts: [],
+});
+
+const postPass = new RenderShader2d({
+	code: `
+		@fragment
+		fn main(@location(0) fragPosition: vec4<f32>) -> @location(0) vec4<f32> {
+			let uv = vec2<f32>(fragPosition.x, 1.0 - fragPosition.y);
+			let color = textureSample(sceneTex, sceneSampler, uv);
+			let d = distance(uv, vec2<f32>(0.5, 0.5));
+			let vignette = smoothstep(0.9, 0.25, d);
+			return vec4<f32>(color.rgb * vignette, 1.0);
+		}
+	`,
+	canvas,
+	label: "post-pass",
+	bindingLayouts: [
+		{
+			default: [
+				{ type: "var", name: "sceneTex", binding: offscreen },
+				{ type: "var", name: "sceneSampler", binding: sampler },
+			],
+		},
+	],
+});
+
+await scenePass.ready;
+await postPass.ready;
+
+submitPasses((encoder) => {
+	scenePass.encodePass(encoder);
+	postPass.encodePass(encoder);
+});
+```
+
+## Profiling Passes (`measurePass` & `createTimestampProfiler`)
+
+Two optional profiling helpers incur zero overhead when unused:
+
+### `measurePass(work, options?)`
+
+Measures wall-clock milliseconds (`{ cpuMs: number }`) from before `await work()` through `await device.queue.onSubmittedWorkDone()`:
+
+```typescript
+import { measurePass, submitPasses } from "simple-compute-shaders";
+
+const { cpuMs } = await measurePass(() => {
+	submitPasses((encoder) => {
+		compute.encodePass(encoder);
+		render.encodePass(encoder);
+	});
+});
+console.log(`Submitted work finished in ${cpuMs.toFixed(2)} ms`);
+```
+
+`options` accepts `{ device?: GPUDevice }` (defaults to `Shader.device`). Throws if no `GPUDevice` is available or if `device.queue.onSubmittedWorkDone` is unavailable.
+
+### `createTimestampProfiler(options?)`
+
+Creates a WebGPU timestamp `GPUQuerySet` (`{ readonly querySet: GPUQuerySet; destroy(): void }`) for GPU-side pass timing:
+
+```typescript
+import { Shader, createTimestampProfiler } from "simple-compute-shaders";
+
+await Shader.initialize({
+	deviceDescriptor: {
+		requiredFeatures: ["timestamp-query"],
+	},
+});
+
+const profiler = createTimestampProfiler({ count: 2 });
+// Use profiler.querySet in timestampWrites / resolveQuerySet, then clean up:
+profiler.destroy();
+```
+
+`options` accepts `{ device?: GPUDevice; count?: number }` (`count` defaults to `2`). Requires the `"timestamp-query"` feature on the active device and throws a clear error when the feature is missing (never silently no-ops).
+
+## Next Steps
+
+- Learn how `shader.ready`, error classes, and debug labels report WGSL and pipeline issues in [Error Diagnostics & Labels](error-diagnostics.md).
+- Browse every exported class, function, and type in the [API Reference](api-reference.md).
+
+---
+
+<!-- Source: docs/error-diagnostics.md (Error Diagnostics & Labels) -->
+
+# Error Diagnostics & Labels
+
+WebGPU reports WGSL syntax/type errors and pipeline validation errors asynchronously. `simple-compute-shaders` captures both during shader construction, remaps compiler line numbers back to your user WGSL source, propagates GPU debug labels, and surfaces failures through `shader.ready`.
+
+## Error Classes
+
+Two typed `Error` subclasses and one compilation-message shape are exported for inspecting failures:
+
+| Export | Properties | Description |
+|---|---|---|
+| `ShaderCompilationError` | `name: "ShaderCompilationError"`, `message: string`, `readonly label?: string`, `readonly messages: readonly CompilationMessageLike[]` | Thrown when any `GPUShaderModule.getCompilationInfo()` message has `type === "error"`. `message` contains the newline-joined formatted diagnostics with prelude-adjusted line numbers. |
+| `ShaderValidationError` | `name: "ShaderValidationError"`, `message: string`, `readonly label?: string` | Thrown when compilation succeeds but WebGPU's `"validation"` error scope returns a `GPUError` during layout, pipeline, or bind-group creation. `message` is formatted as `[${label}] WebGPU validation error: ${gpuError.message}` (or without the label prefix when unlabeled). |
+| `CompilationMessageLike` | `{ type: string; lineNum: number; linePos: number; message: string }` | Structural subset of `GPUCompilationMessage` stored on `ShaderCompilationError.messages` and accepted by `formatCompilationMessage()`. |
+
+## `shader.ready` Compilation & Validation Lifecycle
+
+When you construct a `ComputeShader` or `RenderShader2d`:
+
+1. Bind-group layout creation, pipeline creation, and bind-group creation run inside `device.pushErrorScope("validation")` / `device.popErrorScope()`.
+2. Each created `GPUShaderModule` is inspected asynchronously via `getCompilationInfo()`.
+3. Any message with `type === "error"` rejects `shader.ready` with a `ShaderCompilationError`. Messages with `type === "warning"` or `"info"` are logged via `console.warn()` without failing `ready`.
+4. If compilation succeeds and `popErrorScope()` returns a `GPUError`, `shader.ready` rejects with a `ShaderValidationError`.
+
+### Unhandled-Rejection Safety & Synchronous Rethrow
+
+`Shader` attaches an internal no-op `.catch(() => {})` handler to `ready` so leaving `shader.ready` unawaited will **not** trigger unhandled promise rejection warnings.
+
+- **Awaiting `shader.ready`** rejects normally with `ShaderCompilationError` or `ShaderValidationError`.
+- **Subsequent calls** to `dispatch()`, `dispatchFor()`, `pass()`, `encodePass()`, or `encodePassFor()` after a failed initialization rethrow the stored error synchronously.
+
+```typescript
+import {
+	ComputeShader,
+	ShaderCompilationError,
+	ShaderValidationError,
+} from "simple-compute-shaders";
+
+const shader = new ComputeShader({
+	code: `
+		@compute @workgroup_size(64)
+		fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+			let x: f32 = 1u; // intentional type mismatch
+		}
+	`,
+	workgroupCount: [1, 1],
+	label: "bad-compute",
+	bindingLayouts: [],
+});
+
+try {
+	await shader.ready;
+} catch (err) {
+	if (err instanceof ShaderCompilationError) {
+		console.error("WGSL compilation failed for:", err.label);
+		console.error(err.message);
+		for (const msg of err.messages) {
+			console.error(msg.type, msg.lineNum, msg.linePos, msg.message);
+		}
+	} else if (err instanceof ShaderValidationError) {
+		console.error("WebGPU validation failed for:", err.label, err.message);
+	} else {
+		throw err;
+	}
+}
+```
+
+## GPU Debug `label` Propagation
+
+Supplying `label` propagates readable names to WebGPU browser DevTools, validation messages, and GPU capture tools:
+
+| Class | Default `label` | Derived WebGPU Object Labels |
+|---|---|---|
+| `ComputeShader` | `"ComputeShader"` | Shader module: `${label}` · Compute pipeline: `${label}` · Pipeline layout: `${label}:pipeline-layout` · Bind group layouts: `${label}:bind-group-layout-${i}` · Bind groups: `${label}:bind-group-${i}:${groupName}` |
+| `RenderShader2d` | `"RenderShader2d"` | Vertex module: `${label}:vertex` · Fragment module: `${label}:fragment` · Render pipeline: `${label}` · Pipeline layout: `${label}:pipeline-layout` · Bind group layouts: `${label}:bind-group-layout-${i}` · Bind groups: `${label}:bind-group-${i}:${groupName}` |
+| `ShaderTexture` | `undefined` | `GPUTexture`: `${label}` · Sampled view: `${label}:sampled` · Storage view: `${label}:storage` · Render view: `${label}:render` |
+| `ShaderSampler` | `undefined` | `GPUSampler`: `${label}` |
+| `PingPongTexturePair` | `undefined` | Internal `ShaderTexture`s: `${label}:a` and `${label}:b` (and their derived views) |
+
+> **Note:** `BufferProps` (`StorageBuffer`, `UniformBuffer`, and `IndirectBuffer`) does **not** accept a `label` prop.
+
+## Prelude-Aware Line Mapping Helpers
+
+Because `ComputeShader` and `RenderShader2d` prepend a generated WGSL prelude (`defines`, uniform struct/array padding companions, and `@group` / `@binding` declarations) ahead of your WGSL source, raw GPU compiler line numbers are offset by the prelude length.
+
+Three pure helper functions are exported for mapping and formatting diagnostics:
+
+| Function | Signature | Behavior |
+|---|---|---|
+| `countPreludeLines` | `(prelude: string) => number` | Counts `\r\n`, `\n`, or `\r` line terminators in an injected prelude (`0` for an empty string). |
+| `mapShaderLine` | `(reportedLine: number, preludeLineCount: number) => MappedShaderLine` | Returns `{ kind: "prelude", line: reportedLine }` when `reportedLine <= preludeLineCount`, otherwise `{ kind: "user", line: reportedLine - preludeLineCount }`. |
+| `formatCompilationMessage` | `(message: CompilationMessageLike, options: { label?: string; preludeLineCount: number }) => string` | Formats `[<label>] <type> at line <N>, column <C>: <message>` for user WGSL lines, or `[<label>] <type> at generated prelude line <N>, column <C>: <message>` for prelude lines (omits `[<label>] ` when `label` is unset). |
+
+```typescript
+import {
+	countPreludeLines,
+	mapShaderLine,
+	formatCompilationMessage,
+} from "simple-compute-shaders";
+
+const prelude = [
+	"@group(0) @binding(0) var<storage, read_write> data: array<f32>;",
+	"@group(1) @binding(0) var<uniform> time: f32;",
+	"",
+].join("\n");
+
+const preludeLines = countPreludeLines(prelude); // 2
+const mapped = mapShaderLine(7, preludeLines);   // { kind: "user", line: 5 }
+
+const formatted = formatCompilationMessage(
+	{ type: "error", lineNum: 7, linePos: 12, message: "unresolved identifier 'foo'" },
+	{ label: "sim-step", preludeLineCount: preludeLines }
+);
+// "[sim-step] error at line 5, column 12: unresolved identifier 'foo'"
+```
+
+## Next Steps
+
+- Browse every public class, function, and type in the [API Reference](api-reference.md).
+- Learn how coding agents consume this documentation in [AI-Agent Docs (`llms.txt`)](ai-agent-docs.md).
+
+---
+
+<!-- Source: docs/api-reference.md (API Reference) -->
+
+# API Reference
+
+Complete index of every public class, function, and type exported from `simple-compute-shaders` (`v0.3.2`).
+
+## Core Classes
+
+| Class | Key Members | Guide |
+|---|---|---|
+| `Shader` *(abstract)* | Static: `initialize(options?)`, `getDevice(options?)`, `onDeviceLost(listener)`, `dispose()` / `destroy()` *(v0.3.2 — destroys library-owned device only, never an injected caller-owned device)*, `isInitialized`, `device`, `adapter` *(in 0.3.1, default path populates `adapter` while BYO `device` leaves it unset; in 0.3.2, an optional injected `adapter` may be stored alongside BYO `device`, but callers must not assume `adapter` is always defined)*, `presentationFormat`. Instance: `ready`, `setBinding(name, resource, opts?)`, `swapBindings(nameA, nameB, opts?)`, `dispose()` / `destroy()`, `executionCount`, `time`. | [Initialization & Device Lifecycle](initialization.md), [Compute Shaders](compute-shaders.md) |
+| `ComputeShader` | Extends `Shader`. `workgroupSize`, `dispatch(opts?)`, `dispatchFor(x, y?, z?, opts?)`, `encodePass(encoder, opts?)`, `encodePassFor(encoder, x, y?, z?, opts?)`, `calcWorkgroups(x, y?, z?)`. | [Compute Shaders](compute-shaders.md) |
+| `RenderShader2d` | Extends `Shader`. Fullscreen-quad 2D fragment pipeline. `targetFormat`, `defaultTarget`, `pass(opts?)`, `encodePass(encoder, opts?)`, `setTarget(target \| null \| undefined)`. | [2D Render Shaders](render-shaders-2d.md) |
+| `ShaderBuffer` *(abstract)* | `buffer`, `dataType`, `baseType`, `sizeBytes`, `sizeElements`, `uniformLayout`, `getUsageFlags()`, `write(value, offset?)` *(synchronous)*, `writeEncoded(commandEncoder, value, offset?)`, `read(offset?, length?)` *(asynchronous, element-indexed, internal staging)*, `dispose()` / `destroy()`. Note: WGSL `bool` maps to a 4-byte `u32` (`0` / `1`) on the host. | [Buffers & Struct Serialization](buffers.md) |
+| `StorageBuffer` | Extends `ShaderBuffer` with `GPUBufferUsage.STORAGE`. | [Buffers & Struct Serialization](buffers.md) |
+| `UniformBuffer` | Extends `ShaderBuffer` with `GPUBufferUsage.UNIFORM` (automatic 16-byte uniform layout padding). | [Buffers & Struct Serialization](buffers.md) |
+| `IndirectBuffer` | Extends `ShaderBuffer` with `GPUBufferUsage.INDIRECT`. | [Buffers & Struct Serialization](buffers.md) |
+| `ShaderTexture` | `texture`, `view`, `sampledView`, `storageView`, `format`, `width`, `height`, `depthOrArrayLayers`, `dimension`, `mipLevelCount`, `sampleCount`, `baseType`, `label`, `write(data, opts?)`, `createRenderView(opts?)`, static `ShaderTexture.getRenderViewMeta(view)`, `getMipExtent(mipLevel)`, role/layout helpers, `dispose()` / `destroy()`. | [Textures, Samplers & Ping-Pong](textures-samplers-ping-pong.md) |
+| `ShaderSampler` | `sampler`, `dataType`, `baseType`, `label`, `getSamplerBindingType()`, `dispose()` / `destroy()`. | [Textures, Samplers & Ping-Pong](textures-samplers-ping-pong.md) |
+| `PingPongTexturePair` | `a`, `b`, `read`, `write`, `swap()`, `bind(shader, readName, writeName)`, `swapAndBind(shader, readName, writeName)`, `dispose()` / `destroy()`. | [Textures, Samplers & Ping-Pong](textures-samplers-ping-pong.md) |
+| `ShaderCommandBatch` | `encoder`, `ownsEncoder`, `submit()`, `release()`, static `ShaderCommandBatch.run(record)`. | [Offscreen Render Targets & Compute-to-Render Chaining](offscreen-chaining.md) |
+
+## Error Classes
+
+| Class | Properties | Guide |
+|---|---|---|
+| `ShaderCompilationError` | Extends `Error`. `name: "ShaderCompilationError"`, `message: string`, `readonly label?: string`, `readonly messages: readonly CompilationMessageLike[]`. | [Error Diagnostics & Labels](error-diagnostics.md) |
+| `ShaderValidationError` | Extends `Error`. `name: "ShaderValidationError"`, `message: string`, `readonly label?: string`. | [Error Diagnostics & Labels](error-diagnostics.md) |
+
+## Functions
+
+### Command Recording & Batching
+
+| Function | Signature | Description |
+|---|---|---|
+| `recordPasses` | `(record: (encoder: GPUCommandEncoder) => void) => GPUCommandEncoder` | Creates an encoder, runs `record(encoder)`, and returns the unfinished encoder without submitting. Pair with `releasePassRecording(encoder)` after submitting. |
+| `submitPasses` | `(record: (encoder: GPUCommandEncoder) => void) => void` | Creates an encoder, runs `record(encoder)`, finishes, submits to `Shader.device.queue`, and releases retained staging buffers in `finally`. |
+| `releasePassRecording` | `(encoder: GPUCommandEncoder) => void` | Destroys internal staging buffers retained for `encoder` during `encodePass` / `writeEncoded`. Safe to call more than once. |
+
+See [Offscreen Render Targets & Compute-to-Render Chaining](offscreen-chaining.md).
+
+### Workgroup Helpers
+
+| Function | Signature | Description |
+|---|---|---|
+| `calcWorkgroups` | `(count: number, workgroupSize: number) => number` | Validated `Math.ceil(count / workgroupSize)` (`0` for `count === 0`). |
+| `dispatchSize` | `(elements: number \| [number, number] \| [number, number, number], workgroupSize: number \| [number, number] \| [number, number, number]) => [number, number, number]` | Computes 3D workgroup counts from 1D/2D/3D element counts and workgroup sizes. Scalar `elements` is 1D (`[n, 1, 1]`); scalar `workgroupSize` applies to all axes (`[n, n, n]`). |
+| `normalizeWorkgroupSize` | `(workgroupSize?: number \| [number, number] \| [number, number, number]) => [number, number, number]` | Normalizes an optional workgroup size to a validated positive-integer 3-tuple (defaults to `[1, 1, 1]`). |
+
+See [Compute Shaders](compute-shaders.md).
+
+### Blending
+
+| Function | Signature | Description |
+|---|---|---|
+| `resolveBlendState` | `(blend?: GPUBlendState \| BlendPreset) => GPUBlendState \| undefined` | Resolves a `BlendPreset` string or raw `GPUBlendState` for pipeline color targets (`"none"` / `undefined` returns `undefined`). |
+
+See [2D Render Shaders](render-shaders-2d.md).
+
+### Profiling
+
+| Function | Signature | Description |
+|---|---|---|
+| `measurePass` | `(work: () => void \| Promise<void>, options?: { device?: GPUDevice }) => Promise<MeasurePassResult>` | Measures CPU wall-clock milliseconds spanning `await work()` and `await device.queue.onSubmittedWorkDone()`. |
+| `createTimestampProfiler` | `(options?: { device?: GPUDevice; count?: number }) => TimestampProfiler` | Creates a timestamp `GPUQuerySet` (default `count: 2`). Requires `"timestamp-query"` on the device; throws clearly if unsupported. |
+
+See [Offscreen Render Targets & Compute-to-Render Chaining](offscreen-chaining.md).
+
+### Prelude & Error Formatting
+
+| Function | Signature | Description |
+|---|---|---|
+| `countPreludeLines` | `(prelude: string) => number` | Counts line terminators (`\r\n`, `\n`, `\r`) in an injected WGSL prelude. |
+| `mapShaderLine` | `(reportedLine: number, preludeLineCount: number) => MappedShaderLine` | Maps a 1-based compiler line number to `{ kind: "prelude" \| "user", line }`. |
+| `formatCompilationMessage` | `(message: CompilationMessageLike, options: { label?: string; preludeLineCount: number }) => string` | Formats a compilation message with optional label and prelude-aware line/column coordinates. |
+
+See [Error Diagnostics & Labels](error-diagnostics.md).
+
+## Exported Types
+
+### Initialization & Lifecycle
+
+| Type | Definition / Purpose |
+|---|---|
+| `InitializeOptions` | `{ adapterOptions?, deviceDescriptor?, device?, adapter?, presentationFormat?, onDeviceLost? }` for `Shader.initialize()` / `Shader.getDevice()`. |
+| `DeviceLostListener` | `(info: GPUDeviceLostInfo) => void` callback registered via `Shader.onDeviceLost()` or `InitializeOptions.onDeviceLost`. |
+
+See [Initialization & Device Lifecycle](initialization.md).
+
+### Shaders & Bindings
+
+| Type | Definition / Purpose |
+|---|---|
+| `BaseShaderProps` | Shared constructor options for `ComputeShader` and `RenderShader2d` (`code`, `bindingLayouts`, `label`, `defines`, `constants`, `useExecutionCountBuffer`, `executionCountBufferName`, `useTimeBuffer`, `timeBufferName`). |
+| `BindingDef` | `{ type: BindingType; name: string; binding: ShaderBuffer \| ShaderTexture \| ShaderSampler }`. |
+| `BindingGroupDef` | `Record<string, BindingDef[]>` — map of named bind groups for one `@group(i)` layout. |
+| `BindingType` | `"storage" \| "read-only-storage" \| "uniform" \| "write-only-texture" \| "read-only-texture" \| "read-write-texture" \| "var"`. |
+| `ShaderDefineValue` | `number \| boolean \| string` value for `BaseShaderProps.defines`. |
+| `ShaderBindingResource` | `ShaderBuffer \| ShaderTexture \| ShaderSampler` accepted by `setBinding()`. |
+| `ComputeShaderProps` | Extends `BaseShaderProps` with `workgroupCount`, `workgroupSize?`, `entryPoint?`. |
+| `ComputePassOptions` | `{ bindGroups?: Record<number, string> }`. |
+| `RenderShader2dProps` | Extends `BaseShaderProps` with `canvas?`, `target?`, `targetFormat?`, `blend?`, `writeMask?`, `vertexEntryPoint?`, `fragmentEntryPoint?`, `sizeBufferStyle?`, `canvasWidthName?`, `canvasHeightName?`, `canvasSizeName?`. |
+| `RenderPassOptions` | `{ bindGroups?, target?, clearValue?, clearColor?, loadOp?, storeOp?, view?, mipLevel?, baseArrayLayer? }`. |
+| `BlendPreset` | `"none" \| "alpha" \| "additive" \| "multiply" \| "premultiplied-alpha"`. |
+
+See [Compute Shaders](compute-shaders.md) and [2D Render Shaders](render-shaders-2d.md).
+
+### Buffers & WGSL Type Aliases
+
+| Type | Definition / Purpose |
+|---|---|
+| `BufferProps` | Constructor props for `StorageBuffer`, `UniformBuffer`, and `IndirectBuffer` (`dataType`, `size?`, `structName?`, `fields?`, `initialValue?`, plus `Usage` flags). |
+| `Usage` | `{ canCopySrc?: boolean; canCopyDst?: boolean; canQueryResolve?: boolean }`. |
+| `StructField` | `{ name: string; dataType: WgslPrimative \| WgslVec \| WgslMatrix \| WgslAtomic \| WgslStruct; offset?: number; structName?: string; fields?: StructField[] }`. |
+| `WgslPrimative` | `` `${"u" \| "f" \| "i"}32` \| "bool" `` *(note exact exported spelling `WgslPrimative`; `bool` serializes as 4-byte `u32` `0`/`1`)*. |
+| `WgslAtomic` | `` `atomic<${"u32" \| "i32"}>` ``. |
+| `WgslVec` | `` `vec${2 \| 3 \| 4}<${WgslPrimative}>` ``. |
+| `WgslMatrix` | `` `mat${2 \| 3 \| 4}x${2 \| 3 \| 4}<${WgslPrimative}>` ``. |
+| `WgslArray` | `` `array<${WgslPrimative \| WgslVec \| WgslMatrix \| WgslAtomic}>` ``. |
+| `WgslStruct` | `"struct"`. |
+| `WgslTexture` | Sampled (`texture_1d/2d/2d_array/3d/cube/cube_array/multisampled_2d<...>`, `texture_depth_*`, `texture_external`) and storage (`texture_storage_1d/2d/2d_array/3d<WgslStorageFormat, read \| write \| read_write>`) WGSL texture types. |
+| `WgslStorageFormat` | `"rgba8unorm" \| "rgba8snorm" \| "rgba8uint" \| "rgba8sint" \| "rgba16uint" \| "rgba16sint" \| "rgba16float" \| "rgba32uint" \| "rgba32sint" \| "rgba32float"`. |
+| `WgslSampler` | `"sampler" \| "sampler_comparison"`. |
+
+See [Buffers & Struct Serialization](buffers.md).
+
+### Textures, Samplers & Ping-Pong
+
+| Type | Definition / Purpose |
+|---|---|
+| `TextureProps` | Constructor props for `ShaderTexture` (`dataType`, `width`, `height`, `depthOrArrayLayers?`, `format?`, `dimension?`, `mipLevelCount?`, `sampleCount?`, `label?`, `canCopySrc?`, `canCopyDst?`, `canRenderAttachment?`, `gpuTexture?`, `storageAccess?`, `sampledAs?`). |
+| `StorageTextureAccess` | `"read" \| "write" \| "read_write"` (WGSL storage texture access). |
+| `GpuStorageTextureAccess` | `"read-only" \| "write-only" \| "read-write"` (WebGPU bind-group layout storage texture access). |
+| `TextureBindingRole` | `"sampled" \| "storage"` bind-group slot role for `ShaderTexture`. |
+| `ShaderTextureRenderViewMeta` | `{ mipLevel: number; baseArrayLayer: number; texture: ShaderTexture }` returned by `ShaderTexture.getRenderViewMeta()`. |
+| `SamplerProps` | Constructor props for `ShaderSampler` (`addressModeU/V/W`, filter modes, `lodMinClamp`, `lodMaxClamp`, `compare`, `maxAnisotropy`, `bindingType`, `dataType`, `gpuSampler`, `label`). |
+| `PingPongTexturePairProps` | Constructor props for `PingPongTexturePair` (`format`, `width`, `height`, `depthOrArrayLayers?`, `dimension?`, `mipLevelCount?`, `label?`, `canCopySrc?`, `canCopyDst?`, `storageAccess?`, `sampledAs?`). |
+
+See [Textures, Samplers & Ping-Pong](textures-samplers-ping-pong.md).
+
+### Profiling & Diagnostics
+
+| Type | Definition / Purpose |
+|---|---|
+| `MeasurePassResult` | `{ cpuMs: number }` returned by `measurePass()`. |
+| `TimestampProfiler` | `{ readonly querySet: GPUQuerySet; destroy(): void }` returned by `createTimestampProfiler()`. |
+| `MappedShaderLine` | `{ kind: "user"; line: number } \| { kind: "prelude"; line: number }` returned by `mapShaderLine()`. |
+| `CompilationMessageLike` | `{ type: string; lineNum: number; linePos: number; message: string }` stored on `ShaderCompilationError.messages`. |
+
+See [Offscreen Render Targets & Compute-to-Render Chaining](offscreen-chaining.md) and [Error Diagnostics & Labels](error-diagnostics.md).
+
+## Next Steps
+
+- Learn how coding agents index this documentation in [AI-Agent Docs (`llms.txt`)](ai-agent-docs.md).
+- Explore interactive WebGPU demos in the [Showcase](./showcase.html) or run performance suites in [Benchmarks](./benchmarks.html).
+
+---
+
+<!-- Source: docs/ai-agent-docs.md (AI-Agent Docs (`llms.txt`)) -->
+
+# AI-Agent Docs (`llms.txt`)
+
+`simple-compute-shaders` ships machine-readable documentation artifacts designed for LLMs, IDE coding assistants, and automated documentation crawlers alongside the interactive website.
+
+## Machine-Readable Documentation Files
+
+| Artifact | Location / URL | Purpose |
+|---|---|---|
+| Root `llms.txt` | Repository root & npm package (`simple-compute-shaders/llms.txt`) | Concise API overview, minimal compute quick-start snippet, WGSL prelude injection rules, and WGSL-Plus `#binding` syntax. |
+| Root `readme.vibe.md` | Repository root & npm package (`simple-compute-shaders/readme.vibe.md`) | Compact, typed cheat sheet optimized for coding-agent context windows. |
+| Website [`./llms.txt`](./llms.txt) | `https://jsideris.github.io/simple-compute-shaders/llms.txt` | Short site-level agent index generated from root `llms.txt` plus direct links to the website, `./documentation.html`, and `./llms-full.txt`. |
+| Website [`./llms-full.txt`](./llms-full.txt) | `https://jsideris.github.io/simple-compute-shaders/llms-full.txt` | Complete single-file documentation corpus generated during `npm run site:build` by `scripts/generate-llms-txt.js`, concatenating `readme.md` followed by all 11 documentation pages listed in `docs/structure.md` in exact sidebar order. |
+
+Both `llms.txt` and `readme.vibe.md` are listed in `package.json`'s `"files"` array so tools inspecting `node_modules/simple-compute-shaders/` can read them directly offline.
+
+## HTML Discovery Tag
+
+Both the homepage (`site/index.html`) and documentation shell (`site/documentation.html`) include a discovery `<link>` tag in `<head>` pointing to the short index:
+
+```html
+<link rel="llms" href="./llms.txt" />
+```
+
+Agents that crawl the site can follow `./llms.txt` for a quick summary or fetch `./llms-full.txt` when they need the complete multi-page reference in a single request.
+
+## Keeping the Sidebar & `llms-full.txt` in Sync
+
+`docs/structure.md` is the single source of truth for both:
+
+1. **The documentation sidebar TOC** rendered by the website documentation shell.
+2. **The full LLM corpus** emitted by `scripts/generate-llms-txt.js` during `npm run site:build` (`node scripts/generate-llms-txt.js && vite build`).
+
+When `npm run site:build` runs, `scripts/generate-llms-txt.js` parses every `` - `<file>.md`: <Title> `` entry from `docs/structure.md`, verifies that every listed file exists under `docs/` (failing the build with a non-zero exit code if any page is missing), and writes fresh `site/public/llms.txt` and `site/public/llms-full.txt` files before Vite bundles the static site.
+
+## Direct Links
+
+- Short agent index: [`./llms.txt`](./llms.txt)
+- Full single-file documentation corpus: [`./llms-full.txt`](./llms-full.txt)
+
+## Next Steps
+
+- Start from the beginning in [Introduction](introduction.md).
+- Look up any exported symbol in the [API Reference](api-reference.md).

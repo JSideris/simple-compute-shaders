@@ -12,13 +12,13 @@
       "types": "./dist/esnext/index.d.ts"
     }
   },
-	"files": [
-		"dist/cjs",
-		"dist/esnext",
-		"LICENSE",
-		"llms.txt",
-		"readme.vibe.md"
-	],
+  "files": [
+    "dist/cjs",
+    "dist/esnext",
+    "LICENSE",
+    "llms.txt",
+    "readme.vibe.md"
+  ],
   "scripts": {
     "build:esnext": "tsc",
     "build:cjs": "tsc --project tsconfig-cjs.json",
@@ -27,12 +27,17 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "examples": "npm --prefix examples/gallery run dev",
-    "beta": "npm run build && npm publish --tag beta"
+    "beta": "npm run build && npm publish --tag beta",
+    "site": "vite",
+    "site:build": "node scripts/generate-llms-txt.js && vite build",
+    "start": "npm run site"
   },
   "author": "Joshua Sideris",
   "license": "MIT",
   "devDependencies": {
+    "highlight.js": "^11.13.0",
     "typescript": "^5.7.2",
+    "vite": "^7.3.8",
     "vitest": "^3.2.7"
   },
   "keywords": [

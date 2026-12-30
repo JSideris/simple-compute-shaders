@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<title>Benchmarks — Simple Compute Shaders</title>
+	<meta
+		name="description"
+		content="Reproducible live WebGPU benchmarks measuring buffer upload and readback, compute dispatch throughput, texture ping-pong, and compute-to-render chaining."
+	/>
+	<meta property="og:type" content="website" />
+	<meta property="og:site_name" content="Simple Compute Shaders" />
+	<meta property="og:url" content="https://jsideris.github.io/simple-compute-shaders/benchmarks.html" />
+	<meta property="og:title" content="Benchmarks — Simple Compute Shaders" />
+	<meta
+		property="og:description"
+		content="Reproducible live WebGPU benchmarks measuring buffer upload and readback, compute dispatch throughput, texture ping-pong, and compute-to-render chaining."
+	/>
+	<meta property="og:image" content="./social-card.png" />
+	<meta property="og:image:width" content="1200" />
+	<meta property="og:image:height" content="630" />
+	<meta property="og:image:alt" content="Simple Compute Shaders — Ergonomic WebGPU compute and 2D render shaders" />
+	<meta name="twitter:card" content="summary_large_image" />
+	<meta name="twitter:title" content="Benchmarks — Simple Compute Shaders" />
+	<meta
+		name="twitter:description"
+		content="Reproducible live WebGPU benchmarks measuring buffer upload and readback, compute dispatch throughput, texture ping-pong, and compute-to-render chaining."
+	/>
+	<meta name="twitter:image" content="./social-card.png" />
+	<meta name="twitter:image:alt" content="Simple Compute Shaders — Ergonomic WebGPU compute and 2D render shaders" />
+	<link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+	<link rel="icon" href="./favicon.ico" sizes="any" />
+	<link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+	<link rel="manifest" href="./site.webmanifest" />
+	<meta name="theme-color" content="#0b0e12" />
+	<link rel="llms" href="./llms.txt" />
+	<link rel="preconnect" href="https://fonts.googleapis.com" />
+	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+	<link
+		rel="stylesheet"
+		href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap"
+	/>
+	<link rel="stylesheet" href="./styles/tokens.css" />
+	<link rel="stylesheet" href="./styles/shell.css" />
+	<link rel="stylesheet" href="./benchmarks.css" />
+</head>
+<body>
+	<a class="skip-link" href="#main-content">Skip to content</a>
+
+	<header class="site-header">
+		<div class="site-header-inner">
+			<a class="site-brand" href="./index.html">
+				<svg class="brand-mark" viewBox="0 0 64 64" width="24" height="24" aria-hidden="true">
+					<rect width="64" height="64" rx="12" fill="#0b0e12" stroke="#24303c" stroke-width="2" />
+					<rect x="12" y="12" width="8" height="8" rx="1.5" fill="#7fa6c9" opacity="0.7" />
+					<rect x="24" y="12" width="16" height="8" rx="1.5" fill="#38f2a3" />
+					<rect x="12" y="24" width="8" height="16" rx="1.5" fill="#38f2a3" />
+					<rect x="24" y="24" width="16" height="16" rx="2" fill="#12171d" stroke="#38f2a3" stroke-width="2.5" />
+					<rect x="29" y="29" width="6" height="6" rx="1" fill="#38f2a3" />
+					<rect x="44" y="24" width="8" height="16" rx="1.5" fill="#7fa6c9" opacity="0.85" />
+					<rect x="24" y="44" width="16" height="8" rx="1.5" fill="#7fa6c9" opacity="0.85" />
+					<rect x="44" y="44" width="8" height="8" rx="1.5" fill="#38f2a3" />
+				</svg>
+				<span>Simple Compute Shaders</span>
+				<span class="brand-version">v0.3.2</span>
+			</a>
+			<nav class="site-nav" aria-label="Primary">
+				<a href="./index.html">Home</a>
+				<a href="./documentation.html">Docs</a>
+				<a href="./showcase.html">Examples</a>
+				<a href="./benchmarks.html" aria-current="page">Benchmarks</a>
+				<a href="https://github.com/JSideris/simple-compute-shaders" target="_blank" rel="noopener noreferrer">GitHub</a>
+				<a href="https://www.npmjs.com/package/simple-compute-shaders" target="_blank" rel="noopener noreferrer">npm</a>
+			</nav>
+		</div>
+	</header>
+
+	<main id="main-content" tabindex="-1">
+		<div class="shell-layout">
+			<aside class="shell-sidebar" id="benchmarks-sidebar" aria-label="Benchmark scenarios">
+				<div class="shell-sidebar-header">
+					<h2 class="shell-sidebar-title">Scenarios</h2>
+					<button
+						type="button"
+						class="shell-sidebar-toggle"
+						id="benchmarks-sidebar-toggle"
+						aria-expanded="false"
+						aria-pressed="false"
+						aria-controls="benchmarks-sidebar-body"
+					>
+						Scenarios
+					</button>
+				</div>
+				<div class="shell-sidebar-body" id="benchmarks-sidebar-body">
+					<nav class="shell-sidebar-nav" id="benchmarks-nav" aria-label="Benchmark scenarios"></nav>
+				</div>
+			</aside>
+
+			<section class="shell-main bench-main" id="benchmarks-stage" aria-labelledby="bench-title">
+				<header class="bench-header">
+					<div class="bench-heading">
+						<p class="shell-placeholder-kicker">Live WebGPU Benchmarks · v0.3.2</p>
+						<h1 id="bench-title" class="bench-title">Buffer Upload &amp; Staging Reuse</h1>
+						<p id="bench-workload" class="bench-workload"></p>
+					</div>
+					<div class="bench-controls" role="group" aria-label="Benchmark controls">
+						<div class="bench-select-group">
+							<div class="bench-control-field">
+								<label for="bench-warmup-select">Warm-up</label>
+								<select id="bench-warmup-select">
+									<option value="3">3</option>
+									<option value="5" selected>5</option>
+									<option value="10">10</option>
+								</select>
+							</div>
+							<div class="bench-control-field">
+								<label for="bench-iterations-select">Measured</label>
+								<select id="bench-iterations-select">
+									<option value="5">5</option>
+									<option value="15" selected>15</option>
+									<option value="30">30</option>
+								</select>
+							</div>
+						</div>
+						<div class="bench-actions">
+							<button type="button" id="bench-run-btn" class="btn btn-primary">Run benchmark</button>
+							<button type="button" id="bench-stop-btn" class="btn btn-secondary" disabled>Stop</button>
+							<button type="button" id="bench-export-btn" class="btn btn-ghost" disabled>Export CSV</button>
+						</div>
+					</div>
+				</header>
+
+				<div id="bench-webgpu-callout" class="bench-callout" role="note">
+					<p class="bench-callout-text">
+						<strong>WebGPU required.</strong> These benchmarks execute live on your local GPU in a secure context
+						(HTTPS or <code>localhost</code>) and measure WebGPU wrapper overhead and GPU execution patterns in
+						<code>simple-compute-shaders</code>—not CPU or WASM physics comparisons.
+						<a href="./documentation.html#installation">Browser &amp; setup guide</a>.
+					</p>
+				</div>
+
+				<div id="bench-fallback-host" class="bench-fallback-host" hidden></div>
+
+				<div id="bench-device-lost" class="bench-banner bench-banner--warning" role="alert" hidden>
+					<h2 class="bench-banner-title">WebGPU device was lost</h2>
+					<p id="bench-device-lost-message" class="bench-banner-body">
+						The GPU device became unavailable. Re-initialize WebGPU to run benchmarks again.
+					</p>
+					<div class="bench-banner-actions">
+						<button type="button" id="bench-recover-btn" class="btn btn-primary">Re-initialize WebGPU</button>
+						<a class="btn btn-secondary" href="./documentation.html#initialization">Device lifecycle docs</a>
+					</div>
+				</div>
+
+				<div id="bench-error" class="bench-banner bench-banner--danger" role="alert" hidden>
+					<h2 class="bench-banner-title">Benchmark error</h2>
+					<p id="bench-error-message" class="bench-banner-body">
+						An unexpected WebGPU error occurred while running the benchmark.
+					</p>
+					<div class="bench-banner-actions">
+						<a class="btn btn-secondary" href="./documentation.html#error-diagnostics">Error diagnostics docs</a>
+					</div>
+				</div>
+
+				<div class="bench-status-bar">
+					<p id="bench-status" class="bench-status-text" role="status" aria-live="polite">
+						Idle — select a scenario and press Run benchmark.
+					</p>
+					<div
+						id="bench-progress"
+						class="bench-progress"
+						role="progressbar"
+						aria-label="Benchmark progress"
+						aria-valuemin="0"
+						aria-valuemax="100"
+						aria-valuenow="0"
+					>
+						<div id="bench-progress-fill" class="bench-progress-fill"></div>
+					</div>
+				</div>
+
+				<dl id="bench-summary" class="bench-metrics" aria-label="Benchmark summary metrics"></dl>
+
+				<div class="bench-chart-section">
+					<div id="bench-chart-container" class="bench-chart-container"></div>
+				</div>
+
+				<section class="bench-panel" aria-labelledby="bench-methodology-heading">
+					<h2 id="bench-methodology-heading" class="bench-panel-heading">Methodology</h2>
+					<p id="bench-methodology-text" class="bench-methodology-text"></p>
+					<dl id="bench-methodology-meta" class="bench-methodology-meta"></dl>
+				</section>
+
+				<section class="bench-panel" aria-labelledby="bench-env-heading">
+					<h2 id="bench-env-heading" class="bench-panel-heading">Environment &amp; Honesty Disclosure</h2>
+					<dl id="bench-env-grid" class="bench-env-grid"></dl>
+					<p class="bench-honesty-note">
+						All reported numbers are medians of &ge; 5 measured runs after warm-up on this machine, and every raw
+						per-iteration sample is downloadable via <strong>Export CSV</strong>. Hardware
+						<code>timestamp-query</code> is used strictly as a supplemental post-measurement GPU probe when exposed
+						by the adapter and omitted otherwise. These benchmarks measure WebGPU wrapper overhead and GPU execution
+						patterns only—no CPU or WASM physics comparisons are implied.
+					</p>
+				</section>
+			</section>
+		</div>
+	</main>
+
+	<footer class="site-footer">
+		<div class="site-footer-inner">
+			<p class="site-footer-meta">
+				<a href="https://github.com/JSideris/simple-compute-shaders/blob/master/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
+				&middot; &copy; 2024 Joshua Sideris &middot; v0.3.2
+			</p>
+			<div class="site-footer-links">
+				<a href="https://github.com/JSideris/simple-compute-shaders" target="_blank" rel="noopener noreferrer">GitHub</a>
+				<a href="https://www.npmjs.com/package/simple-compute-shaders" target="_blank" rel="noopener noreferrer">npm</a>
+				<a href="./llms.txt">AI docs: llms.txt</a>
+			</div>
+		</div>
+	</footer>
+	<script type="module" src="./benchmarks.ts"></script>
+</body>
+</html>
