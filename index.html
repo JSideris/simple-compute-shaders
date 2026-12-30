@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<title>Simple Compute Shaders — Ergonomic WebGPU Compute &amp; 2D Shaders</title>
+	<meta
+		name="description"
+		content="Ergonomic WebGPU wrapper for compute shaders, typed buffers and textures, and 2D render pipelines without boilerplate."
+	/>
+	<meta property="og:type" content="website" />
+	<meta property="og:site_name" content="Simple Compute Shaders" />
+	<meta property="og:url" content="https://jsideris.github.io/simple-compute-shaders/" />
+	<meta property="og:title" content="Simple Compute Shaders — Ergonomic WebGPU Compute &amp; 2D Shaders" />
+	<meta
+		property="og:description"
+		content="Ergonomic WebGPU wrapper for compute shaders, typed buffers and textures, and 2D render pipelines without boilerplate."
+	/>
+	<meta property="og:image" content="./social-card.png" />
+	<meta property="og:image:width" content="1200" />
+	<meta property="og:image:height" content="630" />
+	<meta property="og:image:alt" content="Simple Compute Shaders — Ergonomic WebGPU compute and 2D render shaders" />
+	<meta name="twitter:card" content="summary_large_image" />
+	<meta name="twitter:title" content="Simple Compute Shaders — Ergonomic WebGPU Compute &amp; 2D Shaders" />
+	<meta
+		name="twitter:description"
+		content="Ergonomic WebGPU wrapper for compute shaders, typed buffers and textures, and 2D render pipelines without boilerplate."
+	/>
+	<meta name="twitter:image" content="./social-card.png" />
+	<meta name="twitter:image:alt" content="Simple Compute Shaders — Ergonomic WebGPU compute and 2D render shaders" />
+	<link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+	<link rel="icon" href="./favicon.ico" sizes="any" />
+	<link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+	<link rel="manifest" href="./site.webmanifest" />
+	<meta name="theme-color" content="#0b0e12" />
+	<link rel="llms" href="./llms.txt" />
+	<link rel="preconnect" href="https://fonts.googleapis.com" />
+	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+	<link
+		rel="stylesheet"
+		href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap"
+	/>
+  <script type="module" crossorigin src="./assets/main-B6-Ni9BT.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/shell-DB_GN1pr.js">
+  <link rel="modulepreload" crossorigin href="./assets/markdown-CmkjFw5a.js">
+  <link rel="modulepreload" crossorigin href="./assets/webgpu-guard-D2_nXnGV.js">
+  <link rel="stylesheet" crossorigin href="./assets/shell-RfSQTdJY.css">
+  <link rel="stylesheet" crossorigin href="./assets/markdown-D_EPEWH-.css">
+  <link rel="stylesheet" crossorigin href="./assets/main-LxbCUa41.css">
+</head>
+<body>
+	<a class="skip-link" href="#main-content">Skip to content</a>
+
+	<header class="site-header">
+		<div class="site-header-inner">
+			<a class="site-brand" href="./index.html">
+				<svg class="brand-mark" viewBox="0 0 64 64" width="24" height="24" aria-hidden="true">
+					<rect width="64" height="64" rx="12" fill="#0b0e12" stroke="#24303c" stroke-width="2" />
+					<rect x="12" y="12" width="8" height="8" rx="1.5" fill="#7fa6c9" opacity="0.7" />
+					<rect x="24" y="12" width="16" height="8" rx="1.5" fill="#38f2a3" />
+					<rect x="12" y="24" width="8" height="16" rx="1.5" fill="#38f2a3" />
+					<rect x="24" y="24" width="16" height="16" rx="2" fill="#12171d" stroke="#38f2a3" stroke-width="2.5" />
+					<rect x="29" y="29" width="6" height="6" rx="1" fill="#38f2a3" />
+					<rect x="44" y="24" width="8" height="16" rx="1.5" fill="#7fa6c9" opacity="0.85" />
+					<rect x="24" y="44" width="16" height="8" rx="1.5" fill="#7fa6c9" opacity="0.85" />
+					<rect x="44" y="44" width="8" height="8" rx="1.5" fill="#38f2a3" />
+				</svg>
+				<span>Simple Compute Shaders</span>
+				<span class="brand-version">v0.3.2</span>
+			</a>
+			<nav class="site-nav" aria-label="Primary">
+				<a href="./index.html" aria-current="page">Home</a>
+				<a href="./documentation.html">Docs</a>
+				<a href="./showcase.html">Examples</a>
+				<a href="./benchmarks.html">Benchmarks</a>
+				<a href="https://github.com/JSideris/simple-compute-shaders" target="_blank" rel="noopener noreferrer">GitHub</a>
+				<a href="https://www.npmjs.com/package/simple-compute-shaders" target="_blank" rel="noopener noreferrer">npm</a>
+			</nav>
+		</div>
+	</header>
+
+	<main id="main-content" tabindex="-1">
+		<section class="hero" id="hero" data-demo-state="idle" aria-labelledby="hero-brand">
+			<div class="hero-inner">
+				<div class="hero-content">
+					<h1 id="hero-brand" class="hero-brand">Simple Compute Shaders</h1>
+					<p class="hero-headline">WebGPU compute and 2D shaders without the ceremony</p>
+					<p class="hero-support">
+						One <code>Shader.initialize()</code>, typed buffers and textures, bindings injected into WGSL,
+						compute&rarr;render chaining on the GPU.
+					</p>
+					<div class="hero-actions">
+						<a class="btn btn-primary" href="./documentation.html#installation">Get started</a>
+						<a class="btn btn-secondary" href="./showcase.html">Explore examples</a>
+					</div>
+				</div>
+			</div>
+			<div class="hero-stage" id="hero-stage">
+				<canvas
+					id="hero-canvas"
+					class="hero-canvas"
+					aria-label="Live Game of Life WebGPU compute and 2D render shader demo"
+				></canvas>
+				<div class="hero-scrim" aria-hidden="true"></div>
+				<div class="reduced-motion-gate" id="hero-reduced-motion-gate" hidden>
+					<p class="reduced-motion-text">
+						Live WebGPU Game of Life simulation is paused to respect your reduced-motion preference.
+					</p>
+					<button type="button" id="hero-start-btn" class="btn btn-primary">Start live demo</button>
+				</div>
+			</div>
+		</section>
+
+		<section class="home-section quick-start" id="quick-start" aria-labelledby="quick-start-heading">
+			<div class="section-header">
+				<h2 id="quick-start-heading">Quick start</h2>
+				<p class="section-lead">
+					Install the package, initialize WebGPU once, and dispatch a compute shader with injected WGSL bindings.
+				</p>
+			</div>
+
+			<div class="install-bar">
+				<div class="install-pill">
+					<code>npm i simple-compute-shaders</code>
+					<button
+						type="button"
+						id="copy-install-btn"
+						class="copy-btn"
+						aria-label="Copy npm install command"
+					>
+						Copy
+					</button>
+				</div>
+				<span id="copy-install-status" class="sr-only" aria-live="polite"></span>
+			</div>
+
+			<pre class="quick-start-pre"><code id="quick-start-code" class="hljs language-typescript">import { Shader, ComputeShader, StorageBuffer } from "simple-compute-shaders";
+
+await Shader.initialize();
+
+const buf = new StorageBuffer({
+	dataType: "array&lt;f32&gt;",
+	size: 64,
+	canCopyDst: true,
+	canCopySrc: true,
+});
+
+const cs = new ComputeShader({
+	code: `@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3&lt;u32&gt;) {
+	data[id.x] = data[id.x] + 1.0;
+}`,
+	workgroupCount: [1, 1],
+	workgroupSize: [64, 1, 1], // match @workgroup_size(64)
+	bindingLayouts: [{
+		default: [{ type: "storage", name: "data", binding: buf }],
+	}],
+});
+
+buf.write(new Float32Array(64));
+cs.dispatch();
+const out = await buf.read();</code></pre>
+
+			<p class="quick-start-links">
+				<a class="home-text-link" href="./documentation.html">Full documentation &rarr;</a>
+			</p>
+
+			<aside class="browser-requirements" aria-label="Browser requirements">
+				<p>
+					<strong>Browser requirements:</strong> WebGPU requires a <strong>secure context</strong>
+					(<code>HTTPS</code> or <code>localhost</code>) in a WebGPU-capable browser. On some Linux Chrome
+					setups where hardware WebGPU is disabled or software-only, launch with
+					<code>--enable-features=Vulkan,WebGPU</code>.
+					<a href="./documentation.html#installation">Read installation &amp; browser support</a>.
+				</p>
+			</aside>
+		</section>
+
+		<section class="home-section features" id="features" aria-labelledby="features-heading">
+			<div class="section-header">
+				<h2 id="features-heading">Capabilities</h2>
+				<p class="section-lead">
+					Focused primitives built directly on WebGPU without hiding the underlying GPU pipeline model.
+				</p>
+			</div>
+
+			<ul class="feature-grid">
+				<li class="feature-tile">
+					<a class="feature-link" href="./documentation.html#compute-shaders">
+						<span class="feature-index" aria-hidden="true">01</span>
+						<h3 class="feature-title">Compute shaders</h3>
+						<p class="feature-desc">
+							Run <code>ComputeShader</code> pipelines with injected bindings, <code>dispatch</code>,
+							<code>dispatchFor</code>, and <code>encodePass</code> workgroup helpers.
+						</p>
+						<span class="feature-cta" aria-hidden="true">Docs &rarr;</span>
+					</a>
+				</li>
+				<li class="feature-tile">
+					<a class="feature-link" href="./documentation.html#render-shaders-2d">
+						<span class="feature-index" aria-hidden="true">02</span>
+						<h3 class="feature-title">2D render shaders</h3>
+						<p class="feature-desc">
+							Drive <code>RenderShader2d</code> fullscreen-quad fragment passes with named blend presets
+							and built-in canvas size uniforms.
+						</p>
+						<span class="feature-cta" aria-hidden="true">Docs &rarr;</span>
+					</a>
+				</li>
+				<li class="feature-tile">
+					<a class="feature-link" href="./documentation.html#buffers">
+						<span class="feature-index" aria-hidden="true">03</span>
+						<h3 class="feature-title">Typed buffers &amp; structs</h3>
+						<p class="feature-desc">
+							Create <code>StorageBuffer</code>, <code>UniformBuffer</code>, and
+							<code>IndirectBuffer</code> resources for WGSL primitives, vectors, matrices, arrays, and
+							<code>dataType: "struct"</code> layouts.
+						</p>
+						<span class="feature-cta" aria-hidden="true">Docs &rarr;</span>
+					</a>
+				</li>
+				<li class="feature-tile">
+					<a class="feature-link" href="./documentation.html#textures-samplers-ping-pong">
+						<span class="feature-index" aria-hidden="true">04</span>
+						<h3 class="feature-title">Real GPUTextures &amp; samplers</h3>
+						<p class="feature-desc">
+							Bind <code>ShaderTexture</code> storage or sampled views alongside
+							<code>ShaderSampler</code> filtering, wrapping, and comparison modes.
+						</p>
+						<span class="feature-cta" aria-hidden="true">Docs &rarr;</span>
+					</a>
+				</li>
+				<li class="feature-tile">
+					<a class="feature-link" href="./documentation.html#textures-samplers-ping-pong">
+						<span class="feature-index" aria-hidden="true">05</span>
+						<h3 class="feature-title">Texture ping-pong</h3>
+						<p class="feature-desc">
+							Alternate read and write textures across frames with <code>PingPongTexturePair</code> and
+							<code>swapAndBind</code> without rebuilding pipelines.
+						</p>
+						<span class="feature-cta" aria-hidden="true">Docs &rarr;</span>
+					</a>
+				</li>
+				<li class="feature-tile">
+					<a class="feature-link" href="./documentation.html#offscreen-chaining">
+						<span class="feature-index" aria-hidden="true">06</span>
+						<h3 class="feature-title">Offscreen render targets</h3>
+						<p class="feature-desc">
+							Render to <code>ShaderTexture</code> attachments using constructor <code>target</code>,
+							<code>setTarget</code>, or per-pass <code>pass({ target })</code>.
+						</p>
+						<span class="feature-cta" aria-hidden="true">Docs &rarr;</span>
+					</a>
+				</li>
+				<li class="feature-tile">
+					<a class="feature-link" href="./documentation.html#offscreen-chaining">
+						<span class="feature-index" aria-hidden="true">07</span>
+						<h3 class="feature-title">Compute&rarr;render chaining</h3>
+						<p class="feature-desc">
+							Encode compute and render passes into one command buffer with <code>submitPasses</code> and
+							<code>encodePass</code> with no CPU round-trip.
+						</p>
+						<span class="feature-cta" aria-hidden="true">Docs &rarr;</span>
+					</a>
+				</li>
+				<li class="feature-tile">
+					<a class="feature-link" href="./documentation.html#initialization">
+						<span class="feature-index" aria-hidden="true">08</span>
+						<h3 class="feature-title">Device injection &amp; lifecycle</h3>
+						<p class="feature-desc">
+							Inject a caller-owned <code>device</code>, <code>adapter</code>, or
+							<code>presentationFormat</code> via <code>Shader.initialize</code>, handle
+							<code>onDeviceLost</code>, and release resources with <code>dispose()</code> /
+							<code>destroy()</code>.
+						</p>
+						<span class="feature-cta" aria-hidden="true">Docs &rarr;</span>
+					</a>
+				</li>
+			</ul>
+		</section>
+
+		<section class="home-section cta-band" id="get-started-cta" aria-labelledby="cta-heading">
+			<div class="cta-band-inner">
+				<div class="cta-band-copy">
+					<h2 id="cta-heading">Ready to build?</h2>
+					<p class="section-lead">
+						Simple Compute Shaders v0.3.2 &mdash; MIT-licensed TypeScript WebGPU compute and 2D shader
+						primitives.
+					</p>
+				</div>
+
+				<div class="cta-band-controls">
+					<div class="install-bar">
+						<div class="install-pill">
+							<code>npm i simple-compute-shaders</code>
+							<button
+								type="button"
+								id="copy-install-btn-cta"
+								class="copy-btn"
+								aria-label="Copy npm install command"
+							>
+								Copy
+							</button>
+						</div>
+						<span id="copy-install-status-cta" class="sr-only" aria-live="polite"></span>
+					</div>
+
+					<div class="cta-band-actions">
+						<a class="btn btn-primary" href="./documentation.html">Docs</a>
+						<a class="btn btn-secondary" href="./showcase.html">Examples</a>
+						<a
+							class="btn btn-ghost"
+							href="https://www.npmjs.com/package/simple-compute-shaders"
+							target="_blank"
+							rel="noopener noreferrer"
+						>
+							npm
+						</a>
+						<a
+							class="btn btn-ghost"
+							href="https://github.com/JSideris/simple-compute-shaders"
+							target="_blank"
+							rel="noopener noreferrer"
+						>
+							GitHub
+						</a>
+					</div>
+				</div>
+			</div>
+		</section>
+	</main>
+
+	<footer class="site-footer">
+		<div class="site-footer-inner">
+			<p class="site-footer-meta">
+				<a href="https://github.com/JSideris/simple-compute-shaders/blob/master/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
+				&middot; &copy; 2024 Joshua Sideris &middot; v0.3.2
+			</p>
+			<div class="site-footer-links">
+				<a href="https://github.com/JSideris/simple-compute-shaders" target="_blank" rel="noopener noreferrer">GitHub</a>
+				<a href="https://www.npmjs.com/package/simple-compute-shaders" target="_blank" rel="noopener noreferrer">npm</a>
+				<a href="./llms.txt">AI docs: llms.txt</a>
+			</div>
+		</div>
+	</footer>
+</body>
+</html>
