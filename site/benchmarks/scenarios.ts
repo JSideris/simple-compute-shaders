@@ -6,8 +6,16 @@
 import { bufferReadbackScenario } from "./buffer-readback";
 import { bufferUploadScenario } from "./buffer-upload";
 import { computeDispatchScenario } from "./compute-dispatch";
+import { computeToRenderChainScenario } from "./compute-to-render-chain";
+import { texturePingPongScenario } from "./texture-ping-pong";
 
-export { bufferUploadScenario, bufferReadbackScenario, computeDispatchScenario };
+export {
+	bufferUploadScenario,
+	bufferReadbackScenario,
+	computeDispatchScenario,
+	computeToRenderChainScenario,
+	texturePingPongScenario,
+};
 
 export const BENCH_LIBRARY_VERSION = "0.3.2" as const;
 export const DEFAULT_SCENARIO_ID = "buffer-upload" as const;
@@ -217,14 +225,16 @@ export function formatRatePerSecond(
 }
 
 /**
- * Ordered registry of benchmark scenarios in canonical order:
- * buffer-upload, buffer-readback, compute-dispatch
- * (Phase 3 appends compute-to-render-chain and texture-ping-pong).
+ * Ordered registry of all five benchmark scenarios in canonical §8.3 order:
+ * buffer-upload, buffer-readback, compute-dispatch, compute-to-render-chain,
+ * and texture-ping-pong.
  */
 export const BENCH_SCENARIOS: readonly BenchScenario[] = [
 	bufferUploadScenario,
 	bufferReadbackScenario,
 	computeDispatchScenario,
+	computeToRenderChainScenario,
+	texturePingPongScenario,
 ];
 
 /**
