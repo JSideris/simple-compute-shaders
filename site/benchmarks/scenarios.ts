@@ -3,6 +3,12 @@
  * metric formatters, and scenario registry for the live WebGPU Benchmarks page.
  */
 
+import { bufferReadbackScenario } from "./buffer-readback";
+import { bufferUploadScenario } from "./buffer-upload";
+import { computeDispatchScenario } from "./compute-dispatch";
+
+export { bufferUploadScenario, bufferReadbackScenario, computeDispatchScenario };
+
 export const BENCH_LIBRARY_VERSION = "0.3.2" as const;
 export const DEFAULT_SCENARIO_ID = "buffer-upload" as const;
 
@@ -211,11 +217,15 @@ export function formatRatePerSecond(
 }
 
 /**
- * Ordered registry of benchmark scenarios. Populated in subsequent phases in
- * canonical order: buffer-upload, buffer-readback, compute-dispatch,
- * compute-to-render-chain, texture-ping-pong.
+ * Ordered registry of benchmark scenarios in canonical order:
+ * buffer-upload, buffer-readback, compute-dispatch
+ * (Phase 3 appends compute-to-render-chain and texture-ping-pong).
  */
-export const BENCH_SCENARIOS: readonly BenchScenario[] = [];
+export const BENCH_SCENARIOS: readonly BenchScenario[] = [
+	bufferUploadScenario,
+	bufferReadbackScenario,
+	computeDispatchScenario,
+];
 
 /**
  * Looks up a registered benchmark scenario by its exact trimmed ID.
