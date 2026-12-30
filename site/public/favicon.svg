@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect width="64" height="64" rx="12" fill="#0b0e12"/>
+  <rect x="2" y="2" width="60" height="60" rx="10" fill="none" stroke="#24303c" stroke-width="2"/>
+  <!-- Subtle compute workgroup grid -->
+  <g stroke="#1c2630" stroke-width="1.5">
+    <line x1="22" y1="10" x2="22" y2="54"/>
+    <line x1="42" y1="10" x2="42" y2="54"/>
+    <line x1="10" y1="22" x2="54" y2="22"/>
+    <line x1="10" y1="42" x2="54" y2="42"/>
+  </g>
+  <!-- Active compute cells: steel + signal mint -->
+  <rect x="12" y="12" width="8" height="8" rx="1.5" fill="#7fa6c9" opacity="0.65"/>
+  <rect x="24" y="12" width="16" height="8" rx="1.5" fill="#38f2a3"/>
+  <rect x="12" y="24" width="8" height="16" rx="1.5" fill="#38f2a3"/>
+  <rect x="24" y="24" width="16" height="16" rx="2" fill="#12171d" stroke="#38f2a3" stroke-width="2.5"/>
+  <rect x="29" y="29" width="6" height="6" rx="1" fill="#38f2a3"/>
+  <rect x="44" y="24" width="8" height="16" rx="1.5" fill="#7fa6c9" opacity="0.85"/>
+  <rect x="24" y="44" width="16" height="8" rx="1.5" fill="#7fa6c9" opacity="0.85"/>
+  <rect x="44" y="44" width="8" height="8" rx="1.5" fill="#38f2a3"/>
+</svg>

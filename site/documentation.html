@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<title>Documentation — Simple Compute Shaders</title>
+	<meta
+		name="description"
+		content="Complete documentation and API reference for Simple Compute Shaders v0.3.2: initialization, compute shaders, buffers, textures, offscreen chaining, and diagnostics."
+	/>
+	<meta property="og:type" content="website" />
+	<meta property="og:site_name" content="Simple Compute Shaders" />
+	<meta property="og:url" content="https://jsideris.github.io/simple-compute-shaders/documentation.html" />
+	<meta property="og:title" content="Documentation — Simple Compute Shaders" />
+	<meta
+		property="og:description"
+		content="Complete documentation and API reference for Simple Compute Shaders v0.3.2: initialization, compute shaders, buffers, textures, offscreen chaining, and diagnostics."
+	/>
+	<meta property="og:image" content="./social-card.png" />
+	<meta property="og:image:width" content="1200" />
+	<meta property="og:image:height" content="630" />
+	<meta property="og:image:alt" content="Simple Compute Shaders — Ergonomic WebGPU compute and 2D render shaders" />
+	<meta name="twitter:card" content="summary_large_image" />
+	<meta name="twitter:title" content="Documentation — Simple Compute Shaders" />
+	<meta
+		name="twitter:description"
+		content="Complete documentation and API reference for Simple Compute Shaders v0.3.2: initialization, compute shaders, buffers, textures, offscreen chaining, and diagnostics."
+	/>
+	<meta name="twitter:image" content="./social-card.png" />
+	<link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+	<link rel="icon" href="./favicon.ico" sizes="any" />
+	<link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+	<link rel="manifest" href="./site.webmanifest" />
+	<meta name="theme-color" content="#0b0e12" />
+	<link rel="llms" href="./llms.txt" />
+	<link rel="preconnect" href="https://fonts.googleapis.com" />
+	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+	<link
+		rel="stylesheet"
+		href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap"
+	/>
+	<link rel="stylesheet" href="./styles/tokens.css" />
+	<link rel="stylesheet" href="./styles/shell.css" />
+	<link rel="stylesheet" href="./styles/docs-content.css" />
+</head>
+<body>
+	<a class="skip-link" href="#main-content">Skip to content</a>
+
+	<header class="site-header">
+		<div class="site-header-inner">
+			<a class="site-brand" href="./index.html">
+				<svg class="brand-mark" viewBox="0 0 64 64" width="24" height="24" aria-hidden="true">
+					<rect width="64" height="64" rx="12" fill="#0b0e12" stroke="#24303c" stroke-width="2" />
+					<rect x="12" y="12" width="8" height="8" rx="1.5" fill="#7fa6c9" opacity="0.7" />
+					<rect x="24" y="12" width="16" height="8" rx="1.5" fill="#38f2a3" />
+					<rect x="12" y="24" width="8" height="16" rx="1.5" fill="#38f2a3" />
+					<rect x="24" y="24" width="16" height="16" rx="2" fill="#12171d" stroke="#38f2a3" stroke-width="2.5" />
+					<rect x="29" y="29" width="6" height="6" rx="1" fill="#38f2a3" />
+					<rect x="44" y="24" width="8" height="16" rx="1.5" fill="#7fa6c9" opacity="0.85" />
+					<rect x="24" y="44" width="16" height="8" rx="1.5" fill="#7fa6c9" opacity="0.85" />
+					<rect x="44" y="44" width="8" height="8" rx="1.5" fill="#38f2a3" />
+				</svg>
+				<span>Simple Compute Shaders</span>
+				<span class="brand-version">v0.3.2</span>
+			</a>
+			<nav class="site-nav" aria-label="Primary">
+				<a href="./index.html">Home</a>
+				<a href="./documentation.html" aria-current="page">Docs</a>
+				<a href="./showcase.html">Examples</a>
+				<a href="./benchmarks.html">Benchmarks</a>
+				<a href="https://github.com/JSideris/simple-compute-shaders" target="_blank" rel="noopener noreferrer">GitHub</a>
+				<a href="https://www.npmjs.com/package/simple-compute-shaders" target="_blank" rel="noopener noreferrer">npm</a>
+			</nav>
+		</div>
+	</header>
+
+	<main id="main-content">
+		<div class="shell-layout">
+			<aside class="shell-sidebar" id="docs-sidebar">
+				<div class="shell-sidebar-header">
+					<h2 class="shell-sidebar-title">Documentation</h2>
+					<button
+						type="button"
+						class="shell-sidebar-toggle"
+						id="docs-sidebar-toggle"
+						aria-expanded="false"
+						aria-pressed="false"
+						aria-controls="docs-sidebar-body"
+					>
+						Menu
+					</button>
+				</div>
+				<div class="shell-sidebar-body" id="docs-sidebar-body">
+					<nav class="shell-sidebar-nav" id="docs-nav" aria-label="Documentation"></nav>
+				</div>
+			</aside>
+
+			<article class="shell-main docs-content" id="docs-content">
+				<p class="shell-placeholder-kicker">Documentation · v0.3.2</p>
+				<h1>Simple Compute Shaders Documentation</h1>
+				<p class="shell-placeholder-lead">
+					Hash-routed documentation for initialization, compute shaders, typed buffers, 2D render shaders,
+					textures, offscreen chaining, and error diagnostics.
+				</p>
+			</article>
+		</div>
+	</main>
+
+	<footer class="site-footer">
+		<div class="site-footer-inner">
+			<p class="site-footer-meta">
+				<a href="https://github.com/JSideris/simple-compute-shaders/blob/master/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
+				&middot; &copy; 2024 Joshua Sideris &middot; v0.3.2
+			</p>
+			<div class="site-footer-links">
+				<a href="https://github.com/JSideris/simple-compute-shaders" target="_blank" rel="noopener noreferrer">GitHub</a>
+				<a href="https://www.npmjs.com/package/simple-compute-shaders" target="_blank" rel="noopener noreferrer">npm</a>
+				<a href="./llms.txt">AI docs: llms.txt</a>
+			</div>
+		</div>
+	</footer>
+</body>
+</html>
