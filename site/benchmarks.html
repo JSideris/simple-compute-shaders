@@ -41,6 +41,7 @@
 	/>
 	<link rel="stylesheet" href="./styles/tokens.css" />
 	<link rel="stylesheet" href="./styles/shell.css" />
+	<link rel="stylesheet" href="./benchmarks.css" />
 </head>
 <body>
 	<a class="skip-link" href="#main-content">Skip to content</a>
@@ -94,13 +95,112 @@
 				</div>
 			</aside>
 
-			<section class="shell-main" id="benchmarks-stage">
-				<p class="shell-placeholder-kicker">Live WebGPU Benchmarks · v0.3.2</p>
-				<h1>Reproducible GPU Benchmarks</h1>
-				<p class="shell-placeholder-lead">
-					Measure buffer upload and readback, compute dispatch throughput, texture ping-pong, and
-					zero-copy compute-to-render chaining directly in your WebGPU browser.
-				</p>
+			<section class="shell-main bench-main" id="benchmarks-stage" aria-labelledby="bench-title">
+				<header class="bench-header">
+					<div class="bench-heading">
+						<p class="shell-placeholder-kicker">Live WebGPU Benchmarks · v0.3.2</p>
+						<h1 id="bench-title" class="bench-title">Buffer Upload &amp; Staging Reuse</h1>
+						<p id="bench-workload" class="bench-workload"></p>
+					</div>
+					<div class="bench-controls" role="group" aria-label="Benchmark controls">
+						<div class="bench-select-group">
+							<div class="bench-control-field">
+								<label for="bench-warmup-select">Warm-up</label>
+								<select id="bench-warmup-select">
+									<option value="3">3</option>
+									<option value="5" selected>5</option>
+									<option value="10">10</option>
+								</select>
+							</div>
+							<div class="bench-control-field">
+								<label for="bench-iterations-select">Measured</label>
+								<select id="bench-iterations-select">
+									<option value="5">5</option>
+									<option value="15" selected>15</option>
+									<option value="30">30</option>
+								</select>
+							</div>
+						</div>
+						<div class="bench-actions">
+							<button type="button" id="bench-run-btn" class="btn btn-primary">Run benchmark</button>
+							<button type="button" id="bench-stop-btn" class="btn btn-secondary" disabled>Stop</button>
+							<button type="button" id="bench-export-btn" class="btn btn-ghost" disabled>Export CSV</button>
+						</div>
+					</div>
+				</header>
+
+				<div id="bench-webgpu-callout" class="bench-callout" role="note">
+					<p class="bench-callout-text">
+						<strong>WebGPU required.</strong> These benchmarks execute live on your local GPU in a secure context
+						(HTTPS or <code>localhost</code>) and measure WebGPU wrapper overhead and GPU execution patterns in
+						<code>simple-compute-shaders</code>—not CPU or WASM physics comparisons.
+						<a href="./documentation.html#installation">Browser &amp; setup guide</a>.
+					</p>
+				</div>
+
+				<div id="bench-fallback-host" class="bench-fallback-host" hidden></div>
+
+				<div id="bench-device-lost" class="bench-banner bench-banner--warning" role="alert" hidden>
+					<h2 class="bench-banner-title">WebGPU device was lost</h2>
+					<p id="bench-device-lost-message" class="bench-banner-body">
+						The GPU device became unavailable. Re-initialize WebGPU to run benchmarks again.
+					</p>
+					<div class="bench-banner-actions">
+						<button type="button" id="bench-recover-btn" class="btn btn-primary">Re-initialize WebGPU</button>
+						<a class="btn btn-secondary" href="./documentation.html#initialization">Device lifecycle docs</a>
+					</div>
+				</div>
+
+				<div id="bench-error" class="bench-banner bench-banner--danger" role="alert" hidden>
+					<h2 class="bench-banner-title">Benchmark error</h2>
+					<p id="bench-error-message" class="bench-banner-body">
+						An unexpected WebGPU error occurred while running the benchmark.
+					</p>
+					<div class="bench-banner-actions">
+						<a class="btn btn-secondary" href="./documentation.html#error-diagnostics">Error diagnostics docs</a>
+					</div>
+				</div>
+
+				<div class="bench-status-bar">
+					<p id="bench-status" class="bench-status-text" role="status" aria-live="polite">
+						Idle — select a scenario and press Run benchmark.
+					</p>
+					<div
+						id="bench-progress"
+						class="bench-progress"
+						role="progressbar"
+						aria-label="Benchmark progress"
+						aria-valuemin="0"
+						aria-valuemax="100"
+						aria-valuenow="0"
+					>
+						<div id="bench-progress-fill" class="bench-progress-fill"></div>
+					</div>
+				</div>
+
+				<dl id="bench-summary" class="bench-metrics" aria-label="Benchmark summary metrics"></dl>
+
+				<div class="bench-chart-section">
+					<div id="bench-chart-container" class="bench-chart-container"></div>
+				</div>
+
+				<section class="bench-panel" aria-labelledby="bench-methodology-heading">
+					<h2 id="bench-methodology-heading" class="bench-panel-heading">Methodology</h2>
+					<p id="bench-methodology-text" class="bench-methodology-text"></p>
+					<dl id="bench-methodology-meta" class="bench-methodology-meta"></dl>
+				</section>
+
+				<section class="bench-panel" aria-labelledby="bench-env-heading">
+					<h2 id="bench-env-heading" class="bench-panel-heading">Environment &amp; Honesty Disclosure</h2>
+					<dl id="bench-env-grid" class="bench-env-grid"></dl>
+					<p class="bench-honesty-note">
+						All reported numbers are medians of &ge; 5 measured runs after warm-up on this machine, and every raw
+						per-iteration sample is downloadable via <strong>Export CSV</strong>. Hardware
+						<code>timestamp-query</code> is used strictly as a supplemental post-measurement GPU probe when exposed
+						by the adapter and omitted otherwise. These benchmarks measure WebGPU wrapper overhead and GPU execution
+						patterns only—no CPU or WASM physics comparisons are implied.
+					</p>
+				</section>
 			</section>
 		</div>
 	</main>
@@ -118,5 +218,6 @@
 			</div>
 		</div>
 	</footer>
+	<script type="module" src="./benchmarks.ts"></script>
 </body>
 </html>
