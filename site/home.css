@@ -106,8 +106,64 @@
 	pointer-events: auto;
 }
 
-/* Hero non-running states: fallback & reduced-motion stay cleanly in-flow */
-.hero[data-demo-state="fallback"],
+/* Hero fallback state: full-bleed edge-to-edge stage behind hero content */
+.hero[data-demo-state="fallback"] .hero-content {
+	max-width: min(560px, calc(50% - var(--space-4)));
+}
+
+.hero[data-demo-state="fallback"] .hero-stage {
+	position: absolute;
+	inset: 0;
+	z-index: 0;
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	padding:
+		var(--space-6)
+		max(var(--space-5), calc((100% - var(--content-max)) / 2 + var(--space-5)));
+	background:
+		radial-gradient(ellipse 65% 60% at 80% 45%, rgba(56, 242, 163, 0.1), transparent 64%),
+		radial-gradient(ellipse 55% 50% at 18% 80%, rgba(138, 180, 216, 0.08), transparent 62%),
+		linear-gradient(rgba(148, 173, 196, 0.04) 1px, transparent 1px),
+		linear-gradient(90deg, rgba(148, 173, 196, 0.04) 1px, transparent 1px),
+		var(--bg-deep);
+	background-size: 100% 100%, 100% 100%, 40px 40px, 40px 40px, 100% 100%;
+}
+
+.hero[data-demo-state="fallback"] .hero-canvas,
+.hero[data-demo-state="fallback"] .hero-scrim {
+	display: none;
+}
+
+.hero[data-demo-state="fallback"] .webgpu-fallback {
+	width: 100%;
+	max-width: min(480px, calc(50% - var(--space-4)));
+	padding: 0;
+	background: transparent;
+	border: 0;
+	border-radius: 0;
+	pointer-events: auto;
+}
+
+.hero[data-demo-state="fallback"] .webgpu-fallback-title,
+.hero[data-demo-state="fallback"] .webgpu-fallback-body {
+	color: var(--text);
+}
+
+.hero[data-demo-state="fallback"] .webgpu-fallback-notes {
+	color: var(--text-muted);
+}
+
+.hero[data-demo-state="fallback"] .webgpu-fallback-notes code {
+	font-size: 0.86em;
+	padding: 0.1em 0.36em;
+	background: rgba(18, 23, 29, 0.85);
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius-sm);
+	color: var(--accent-2);
+}
+
+/* Hero reduced-motion state stays cleanly in-flow */
 .hero[data-demo-state="reduced-motion"] {
 	display: block;
 	min-height: auto;
@@ -117,13 +173,11 @@
 		var(--bg-deep);
 }
 
-.hero[data-demo-state="fallback"] .hero-inner,
 .hero[data-demo-state="reduced-motion"] .hero-inner {
 	padding-bottom: var(--space-6);
 	pointer-events: auto;
 }
 
-.hero[data-demo-state="fallback"] .hero-stage,
 .hero[data-demo-state="reduced-motion"] .hero-stage {
 	position: relative;
 	inset: auto;
@@ -133,8 +187,6 @@
 	padding: 0 var(--space-5) var(--space-8);
 }
 
-.hero[data-demo-state="fallback"] .hero-canvas,
-.hero[data-demo-state="fallback"] .hero-scrim,
 .hero[data-demo-state="reduced-motion"] .hero-canvas,
 .hero[data-demo-state="reduced-motion"] .hero-scrim {
 	display: none;
@@ -412,7 +464,40 @@
 		);
 	}
 
-	.hero[data-demo-state="fallback"] .hero-stage,
+	.hero[data-demo-state="fallback"] {
+		overflow: visible;
+	}
+
+	.hero[data-demo-state="fallback"] .hero-content {
+		max-width: 640px;
+	}
+
+	.hero[data-demo-state="fallback"] .hero-stage {
+		position: relative;
+		inset: auto;
+		z-index: 1;
+		display: flex;
+		align-items: center;
+		justify-content: flex-start;
+		width: 100%;
+		max-width: none;
+		margin: 0;
+		height: auto;
+		min-height: 240px;
+		overflow: visible;
+		padding: var(--space-6) var(--space-4);
+		border-top: 1px solid var(--border);
+	}
+
+	.hero[data-demo-state="fallback"] .webgpu-fallback {
+		max-width: none;
+		width: 100%;
+		padding: 0;
+		background: transparent;
+		border: 0;
+		border-radius: 0;
+	}
+
 	.hero[data-demo-state="reduced-motion"] .hero-stage {
 		height: auto;
 		border-top: 0;
@@ -446,7 +531,10 @@
 		padding-right: var(--space-3);
 	}
 
-	.hero[data-demo-state="fallback"] .hero-stage,
+	.hero[data-demo-state="fallback"] .hero-stage {
+		padding: var(--space-5) var(--space-3);
+	}
+
 	.hero[data-demo-state="reduced-motion"] .hero-stage {
 		padding-left: var(--space-3);
 		padding-right: var(--space-3);
