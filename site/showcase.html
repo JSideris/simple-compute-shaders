@@ -42,6 +42,7 @@
 	<link rel="stylesheet" href="./styles/tokens.css" />
 	<link rel="stylesheet" href="./styles/shell.css" />
 	<link rel="stylesheet" href="./styles/docs-content.css" />
+	<link rel="stylesheet" href="./showcase.css" />
 </head>
 <body>
 	<a class="skip-link" href="#main-content">Skip to content</a>
@@ -95,12 +96,118 @@
 				</div>
 			</aside>
 
-			<section class="shell-main" id="showcase-stage">
-				<p class="shell-placeholder-kicker">Interactive Showcase · v0.3.2</p>
-				<h1>WebGPU Examples</h1>
-				<p class="shell-placeholder-lead">
-					Live compute and 2D render pipeline demos with inspectable source panels and automatic resource cleanup.
-				</p>
+			<section class="shell-main showcase-main" id="showcase-stage" aria-labelledby="showcase-title">
+				<header class="showcase-header">
+					<div class="showcase-heading">
+						<p id="showcase-category-label" class="showcase-category-label">Interactive Showcase · v0.3.2</p>
+						<h1 id="showcase-title" class="showcase-title">WebGPU Examples</h1>
+					</div>
+					<div class="showcase-controls" role="group" aria-label="Example controls">
+						<button
+							type="button"
+							id="showcase-toggle-btn"
+							class="btn btn-secondary"
+							aria-pressed="false"
+						>
+							Pause
+						</button>
+						<button
+							type="button"
+							id="showcase-reset-btn"
+							class="btn btn-ghost"
+							hidden
+						>
+							Reset
+						</button>
+					</div>
+				</header>
+
+				<div id="showcase-canvas-frame" class="showcase-canvas-frame">
+					<canvas
+						id="showcase-canvas"
+						class="showcase-canvas"
+						aria-label="Interactive WebGPU example canvas"
+					></canvas>
+
+					<div
+						id="showcase-reduced-motion-gate"
+						class="reduced-motion-gate showcase-overlay"
+						role="region"
+						aria-label="Reduced motion pause gate"
+						hidden
+					>
+						<p class="showcase-overlay-title">Animation paused for reduced motion</p>
+						<p class="showcase-overlay-body">
+							Your system prefers reduced motion, so this interactive WebGPU demo does not autoplay.
+						</p>
+						<div class="showcase-overlay-actions">
+							<button type="button" id="showcase-start-btn" class="btn btn-primary">
+								Start demo
+							</button>
+						</div>
+					</div>
+
+					<div
+						id="showcase-recovery"
+						class="showcase-recovery showcase-overlay"
+						role="alert"
+						hidden
+					>
+						<p class="showcase-overlay-title">WebGPU device was lost</p>
+						<p id="showcase-recovery-message" class="showcase-overlay-body">
+							The GPU device became unavailable. Re-initialize WebGPU to restart the active demo.
+						</p>
+						<div class="showcase-overlay-actions">
+							<button type="button" id="showcase-recover-btn" class="btn btn-primary">
+								Recover &amp; restart demo
+							</button>
+							<a class="btn btn-secondary" href="./documentation.html#initialization">
+								Device lifecycle docs
+							</a>
+						</div>
+					</div>
+
+					<div
+						id="showcase-error"
+						class="showcase-error showcase-overlay"
+						role="alert"
+						hidden
+					>
+						<p class="showcase-overlay-title">Unable to initialize demo</p>
+						<p id="showcase-error-message" class="showcase-overlay-body"></p>
+						<div class="showcase-overlay-actions">
+							<a class="btn btn-secondary" href="./documentation.html#error-diagnostics">
+								Error diagnostics docs
+							</a>
+						</div>
+					</div>
+				</div>
+
+				<dl id="showcase-metrics" class="showcase-metrics" aria-label="Demo metrics"></dl>
+
+				<div id="showcase-description" class="showcase-description docs-content"></div>
+
+				<section class="showcase-code-section" aria-labelledby="showcase-code-heading">
+					<h2 id="showcase-code-heading" class="showcase-code-heading">Source code</h2>
+					<details class="showcase-code-panel" data-panel="setup">
+						<summary>Setup</summary>
+						<div class="showcase-code-body">
+							<pre><code id="showcase-code-setup" class="hljs language-typescript"></code></pre>
+						</div>
+					</details>
+					<details class="showcase-code-panel" data-panel="init">
+						<summary>Init</summary>
+						<div class="showcase-code-body">
+							<pre><code id="showcase-code-init" class="hljs language-typescript"></code></pre>
+						</div>
+					</details>
+					<details class="showcase-code-panel" data-panel="tick">
+						<summary>Tick</summary>
+						<div class="showcase-code-body">
+							<pre><code id="showcase-code-tick" class="hljs language-typescript"></code></pre>
+						</div>
+					</details>
+				</section>
 			</section>
 		</div>
 	</main>
